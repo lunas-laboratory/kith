@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build compiler
+        run: ./scripts/build.sh
+      - name: Run tests
+        run: ./tests/run.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build compiler
+        shell: pwsh
+        run: .\scripts\build.ps1
+      - name: Run tests (masm backend)
+        shell: pwsh
+        run: .\tests\smoke.ps1
+      - name: Run tests (llvm backend)
+        shell: pwsh
+        run: .\tests\smoke.ps1 -Backend llvm
