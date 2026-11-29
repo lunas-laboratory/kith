@@ -1,0 +1,21 @@
+total = 0
+for i = 0 to 5 {
+    total = total + i
+}
+output.line("sum: {total}")
+
+odds = 0
+for n = 0 to 10 {
+    if n % 2 == 0 {
+        continue
+    }
+    odds = odds + 1
+}
+output.line("odds: {odds}")
+
+nums = [1, 2, 3]
+walk = 0
+for item in nums {
+    walk = walk + item
+}
+output.line("walk: {walk}")

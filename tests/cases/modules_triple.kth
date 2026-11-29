@@ -1,0 +1,3 @@
+func triple(n) {
+    return n * 3
+}

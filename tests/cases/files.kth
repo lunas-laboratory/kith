@@ -1,0 +1,10 @@
+name = "smoke_case.txt"
+file.write(name, "hello")
+output.line("write: {file.exists(name)}")
+text = file.read(name)
+output.line("text: {text}")
+file.append(name, " world")
+text2 = file.read(name)
+output.line("text2: {text2}")
+file.remove(name)
+output.line("missing: {file.exists(name)}")

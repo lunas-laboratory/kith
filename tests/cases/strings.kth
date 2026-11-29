@@ -1,0 +1,13 @@
+text = "hello world"
+output.line("len: {text.length}")
+output.line("head: {string.slice(text, 0, 5)}")
+joined = string.concat("hello", "!")
+output.line("joined: {joined}")
+ordered = string.compare("apple", "banana")
+output.line("ordered: {ordered}")
+words = string.split("a-b--c", "-")
+output.line("parts: {words.length}")
+clean = string.trim("  padded  ")
+output.line("clean: [{clean}]")
+up = string.upper("kith")
+output.line("up: {up}")

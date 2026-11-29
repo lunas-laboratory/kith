@@ -1,0 +1,21 @@
+nums = [10, 20, 30]
+filled = array(3, 7)
+slots = array(2)
+
+nums[1] = 99
+slots[0] = 5
+
+output.line("first: {nums[0]}")
+output.line("second: {nums[1]}")
+output.line("filled0: {filled[0]}")
+output.line("slot0: {slots[0]}")
+output.line("len: {nums.length}")
+
+floats = [1.5, 2.5]
+output.line("f0: {floats[0]}")
+
+sum = 0
+for item in nums {
+    sum = sum + item
+}
+output.line("walk: {sum}")

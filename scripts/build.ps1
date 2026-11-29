@@ -1,0 +1,31 @@
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$VsWhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+if (!(Test-Path $VsWhere)) { throw "Visual Studio Installer / vswhere.exe was not found." }
+
+$Vs = & $VsWhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$Vs -or $LASTEXITCODE -ne 0) { throw "Visual Studio C++ x64 build tools are missing." }
+$VcVars = Join-Path $Vs "VC\Auxiliary\Build\vcvars64.bat"
+if (!(Test-Path $VcVars)) { throw "vcvars64.bat was not found: $VcVars" }
+
+$Sources = @(
+    "src\main.cpp",
+    "src\frontend\lexer.cpp",
+    "src\frontend\parser.cpp",
+    "src\frontend\loader.cpp",
+    "src\semantic\analyzer.cpp",
+    "src\optimizer\optimizer.cpp",
+    "src\backend\masm_emitter.cpp",
+    "src\backend\llvm_emitter.cpp"
+)
+$SourceArgs = ($Sources | ForEach-Object { '"' + (Join-Path $Root $_) + '"' }) -join " "
+$Output = Join-Path $Root "kith.exe"
+$BuildCommand = 'call "' + $VcVars + '" >nul && cl /nologo /std:c++20 /O2 /EHsc /W4 /permissive- /D_CRT_SECURE_NO_WARNINGS /D_SILENCE_CXX20_U8PATH_DEPRECATION_WARNING /Fe:"' + $Output + '" ' + $SourceArgs
+Push-Location $Root
+try {
+    & cmd.exe /d /s /c $BuildCommand
+    if ($LASTEXITCODE -ne 0) { throw "Kith compiler bootstrap failed with exit code $LASTEXITCODE." }
+} finally {
+    Pop-Location
+}
+Write-Host "Built $Output" -ForegroundColor Green
