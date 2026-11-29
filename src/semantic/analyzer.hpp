@@ -1,0 +1,54 @@
+#pragma once
+
+#include "../core/builtins.hpp"
+#include "../core/diagnostic.hpp"
+#include "../frontend/ast.hpp"
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace kith {
+class Analyzer {
+public:
+    explicit Analyzer(Diagnostics& diagnostics) : diagnostics_(diagnostics) {}
+    bool analyze(Program& program);
+
+private:
+    using Names = std::unordered_set<std::string>;
+    void collectSlots(Function& function);
+    void addSlot(Function& function, const std::string& name, const SourcePos& pos);
+    void collectStatements(Function& function, const std::vector<StmtPtr>& statements);
+    void inferTypes(Program& program);
+    void inferStatements(Function& function, const std::vector<StmtPtr>& statements);
+    ValueType inferExpression(Function& function, Expr& expression);
+    ValueType mergeTypes(ValueType left, ValueType right) const;
+    void setSlotType(Function& function, int slot, ValueType type);
+    void setSlotElementType(Function& function, int slot, ValueType elementType);
+    void setSlotStructName(Function& function, int slot, const std::string& structName);
+    void setReturnType(Function& function, ValueType type);
+    void setStructFieldType(StructDef& definition, std::size_t field, ValueType type);
+    bool isArrayOperation(const Expr& expression) const;
+    bool isStructConstructor(const std::string& name) const;
+    StructDef* findStruct(const std::string& name);
+    const StructDef* findStruct(const std::string& name) const;
+    int findFieldIndex(const StructDef& definition, const std::string& field) const;
+    bool compatible(ValueType expected, ValueType actual) const;
+    bool numeric(ValueType type) const;
+    bool intrinsic(const std::string& name, std::size_t& arity) const;
+    BuiltinInfo resolveProcess(const std::string& name) const;
+    BuiltinInfo resolveDraw(const std::string& name, std::size_t arity) const;
+    void checkStatements(Function& function, const std::vector<StmtPtr>& statements,
+                         Names& initialized, Names& fixedNames, int loopDepth = 0);
+    void checkExpression(Function& function, const Expr& expression, const Names& initialized);
+
+    Diagnostics& diagnostics_;
+    Program* program_ = nullptr;
+    bool typesChanged_ = false;
+    bool processModuleActive_ = false;
+    bool drawModuleActive_ = false;
+    std::unordered_map<std::string, std::size_t> functionArities_;
+    std::unordered_map<std::string, Function*> functionsByName_;
+    std::unordered_map<std::string, StructDef*> structsByName_;
+};
+}

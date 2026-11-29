@@ -1,0 +1,8 @@
+output.line("pi: {math.sqrt(9.0)}")
+output.line("sqrt: {math.sqrt(9.0)}")
+output.line("sin90: {math.sin(math.to_radians(90.0))}")
+output.line("clamp: {math.clamp(15, 0, 10)}")
+output.line("hypot: {math.hypot(3.0, 4.0)}")
+output.line("lerp: {math.lerp(0.0, 10.0, 0.5)}")
+output.line("log_e: {math.log(math.e())}")
+output.line("pi_value: {math.pi()}")

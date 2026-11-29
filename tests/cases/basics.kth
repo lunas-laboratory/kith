@@ -1,0 +1,13 @@
+func add(a, b) {
+    return a + b
+}
+
+func tail_call() {
+    42
+}
+
+func main() {
+    output.line("sum: {add(9, 6)}")
+    output.line("double: {add(15, 15)}")
+    output.line("tail: {tail_call()}")
+}

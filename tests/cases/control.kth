@@ -1,0 +1,36 @@
+n = 0
+total = 0
+
+while n < 10 {
+    n = n + 1
+    if n == 3 {
+        continue
+    }
+    if n == 8 {
+        break
+    }
+    if n > 0 && n < 5 {
+        total = total + n
+    }
+}
+
+skipped = 0
+repeat 5 {
+    skipped = skipped + 1
+    if skipped == 2 {
+        continue
+    }
+    if skipped == 4 {
+        break
+    }
+    total = total + 100
+}
+
+either = 0
+if 0 || 1 {
+    either = 1
+}
+
+output.line("n: {n}")
+output.line("total: {total}")
+output.line("either: {either}")

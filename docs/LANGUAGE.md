@@ -1,0 +1,900 @@
+# Kith language reference — alpha
+
+## Functions
+
+~~~kith
+func add(a, b) {
+    return a + b
+};
+
+func main() {
+    output.line(add(10, 20))
+};
+~~~
+
+A function starts with `func`, takes parameters (up to 32; the first four use
+registers, the rest go on the stack) and uses braces for its body. Use
+`return value` for an explicit return. For compatibility, a final expression in
+a non-main function is still returned implicitly. A semicolon may follow a
+function's closing brace.
+
+## Top-level statements
+
+Statements may stand outside a function. A program written this way gets an
+implicit `main`, so a short script needs no wrapper:
+
+~~~kith
+#use process
+
+proc = open("testgame.exe")
+base = module(proc, "game.exe")
+value = read64(proc, base + 0x100)
+
+close(proc)
+~~~
+
+The statements run top to bottom exactly as if they were the body of `main`. Top-level statements must come before any `func` declaration, and a program cannot mix them with a hand-written `func main()`; both cases are rejected with a diagnostic rather than guessed at.
+
+Declarations still work the same way: the first assignment to a name sets its type, and `fixed` prevents reassignment. Because there is no function boundary, every name in a top-level script lives in the same scope.
+
+## Multi-file programs
+
+`#use "path.kth"` pulls another source file into the same program. Paths are
+resolved relative to the file that contains the directive. Builtin modules keep
+the unquoted form:
+
+~~~kith
+#use process
+#use "./math.kth"
+
+output.line("{add(2, 3)}")
+~~~
+
+~~~kith
+// math.kth
+func add(a, b) {
+    return a + b
+}
+~~~
+
+Rules:
+
+- The CLI entry file is the only file that may contain top-level statements or
+  `func main()`.
+- Imported files may declare `#use`, `struct`, and `func` only.
+- All functions and structs share one flat namespace after loading. Duplicate
+  names are errors.
+- The same file imported through multiple paths is loaded once.
+- Circular `#use` chains are rejected with a diagnostic.
+- `#use process` / `#use draw` in any loaded file enables that builtin module
+  for the whole program.
+
+There are no packages, visibility modifiers, or search paths in this build.
+
+## Variables and constants
+
+~~~kith
+count = 42
+pi = 3.14159
+name = "Kith"
+fixed max_energy = 9
+~~~
+
+The first assignment establishes a variable's type. Type inference can refine integers to floating point where needed; incompatible types are reported during semantic analysis. fixed prevents reassignment.
+
+## Control flow
+
+~~~kith
+if count > 10 {
+    output.line("large")
+}
+elif count > 0 {
+    output.line("positive")
+}
+else {
+    output.line("zero or negative")
+}
+
+n = 0
+
+while n < 3 {
+    output.line("again")
+    n = n + 1
+}
+
+repeat 3 {
+    output.line("again")
+}
+
+while n < 100 {
+    if n == 10 {
+        break
+    }
+    if n % 2 == 0 {
+        n = n + 1
+        continue
+    }
+    n = n + 1
+}
+
+total = 0
+for i = 0 to 5 {
+    total = total + i
+}
+~~~
+
+Blank lines and spaces inside blocks are fine — write code with the same
+breathing room you would use in C++.
+
+`while` re-checks its condition before every iteration and stops when the
+condition is zero. A `repeat` count must be an integer; a zero or negative
+count executes the body zero times.
+
+Everyday loops stay small:
+
+- `for i = start to end { ... }` — `i` runs from `start` up to (but not
+  including) `end`, stepping by `1`
+- `for item in nums { ... }` — walk each element of an array
+- C-style `for init; condition; step { ... }` when you need a custom step
+  (each clause optional; `for ;; { break }` is legal)
+
+`break` leaves the nearest enclosing loop; `continue` jumps to that loop's step
+(then re-checks the condition).
+
+Logical **and** / **or** use `&&` and `||` with short-circuit evaluation
+(the right side runs only when needed). Results are `0` or `1`.
+
+## Expressions
+
+Available operations:
+- Unary - and !
+- Numeric +, -, *, /
+- Integer remainder %
+- Comparisons ==, !=, <, <=, >, >=
+- Logical `&&` and `||` (short-circuit; result is 0 or 1)
+- Parentheses to control grouping
+- Array index `a[i]`
+
+Arithmetic uses signed 64-bit integers or IEEE-754 double-precision floating point. Integer literals may be decimal (`256`) or hexadecimal (`0x100`). There is no implicit floating-point remainder. Overflow behavior is not yet a fully specified part of the language.
+
+## Arrays
+
+Arrays are homogeneous sequences. Literals and `array(n)` start fixed-size;
+`array.push` grows one by one more slot:
+
+~~~kith
+nums = [10, 20, 30]
+empty = []
+slots = array(4)          // four zero integers
+filled = array(3, 7)      // [7, 7, 7]
+~~~
+
+Literals may be all integers, all floats, or all strings. `array(n)` zeroes
+`n` integer slots; `array(n, fill)` fills every slot with `fill` and takes the
+element type from that value.
+
+Everyday access uses `[]` (same as `read` / `write`):
+
+~~~kith
+value = nums[0]
+nums[1] = 99
+output.line("count: {nums.length}")
+
+for item in nums {
+    output.line("{item}")
+}
+~~~
+
+`.length` is the number of elements. There are no bounds checks yet; an out-of-range index is undefined behavior, like unchecked pointer arithmetic in C++.
+
+~~~kith
+nums = array.push(nums, 40)
+last = array.pop(nums)
+~~~
+
+`array.push(a, value)` appends and returns the array; the block may move,
+so keep the result (`a = array.push(a, value)`). A fresh `[]` adopts the
+first pushed value's type. `array.pop(a)` removes and returns the last
+element; popping an empty array yields `0` (`""` for string arrays).
+`array.concat(a, b)` appends every element of `b` and returns the array,
+which may move (`a = array.concat(a, b)`); a fresh `[]` adopts `b`'s
+element type.
+
+When `#use process` is active, `read`/`write` still mean process memory if the first argument is a process handle. Pass an array as the first argument to use the array forms.
+
+## Structs
+
+A struct declares a fixed set of named fields. Field types are inferred from
+construction and later assignments, the same way local variables work:
+
+~~~kith
+struct Point {
+    x
+    y
+}
+
+p = Point(10, 20)
+output.line("x: {p.x}")
+p.x = p.x + 1
+~~~
+
+Construct with the struct name as a call. Arguments are positional and must
+match the field list in declaration order. Field reads use `.name`; field
+writes use `name.field = value`.
+
+Structs are heap values stored as a single pointer in a local slot. Each field
+occupies eight bytes. Nested structs, arrays of structs, and methods are not
+part of this build yet. Using a whole struct value in arithmetic is an error —
+read or write the fields instead.
+
+Empty structs, duplicate field names, and colliding function/struct names are
+rejected with diagnostics.
+
+## Strings
+
+~~~kith
+value = 150 + 350
+output.line("Result: {value}")
+output.line("A literal newline follows:\nnext line")
+~~~
+
+Supported string escapes are \n, \r, \t, \", and \\. Interpolations are expressions between braces. The current compiler writes strings as UTF-8 bytes.
+
+Strings support `.length` (byte count, same as `string.length`) and these helpers:
+
+~~~kith
+text = "hello world"
+output.line("{text.length}")
+head = string.slice(text, 0, 5)
+joined = string.concat(head, "!")
+order = string.compare("abc", "abd")
+words = string.split(text, " ")
+again = string.join(words, " ")
+~~~
+
+| Call | Result |
+|------|--------|
+| `text.length` / `string.length(text)` | byte length as an integer |
+| `a == b`, `a != b`, `a < b`, ... | content comparison via `string.compare` ordering |
+| `string.compare(a, b)` | `-1`, `0`, or `1` (like `memory.compare`) |
+| `string.slice(text, start, length)` | substring; out-of-range → `""` |
+| `string.split(text, sep)` | array of pieces between each `sep`; empty `sep` splits into single bytes |
+| `string.join(parts, sep)` | one string with `sep` between elements; empty array → `""` |
+| `string.trim(text)` | drop leading/trailing bytes ≤ 32 (space, tab, CR, LF) |
+| `string.has(text, part)` | `1` when `part` occurs in `text`, else `0`; empty `part` → `1` |
+| `string.find(text, part)` | byte offset of `part`, or `-1`; empty `part` → `0` |
+| `string.starts_with(text, part)` / `string.ends_with(text, part)` | `1` on a head/tail match, else `0`; empty `part` → `1` |
+| `string.chars(text)` | every byte as its own one-character string; empty text → empty array |
+| `string.encode64(text)` | standard base64 with `=` padding; empty text → `""` |
+| `string.decode64(text)` | back from base64, or `""` when the text is not valid base64 |
+| `string.hash(text)` | 64-bit FNV-1a fingerprint as an integer; equal texts share a hash |
+| `string.encode_hex(text)` | lowercase hex, two digits per byte; empty text → `""` |
+| `string.decode_hex(text)` | back from hex, or `""` when a pair is missing or not a hex digit |
+| `string.lines(text)` | string array split on line breaks, without the breaks; empty text → empty array |
+| `string.upper(text)` / `string.lower(text)` | ASCII-only case fold; other bytes unchanged |
+| `string.repeat(text, n)` | `text` copied `n` times; non-positive `n` → `""` |
+| `string.replace(text, old, part)` | every non-overlapping `old` becomes `part`; empty `old` copies `text` |
+| `string.from_int(n)` / `string.from_float(x)` | decimal text, same digits as interpolation (`3.5` → `"3.500000000"`) |
+| `array.slice(a, start, len)` | new array with at most `len` elements from `start`; out-of-range → empty |
+| `string.concat(a, b)` | new heap string `a` then `b` |
+| `string.parse_int(text)` | leading blanks, optional sign, then digits; stops at the first other byte; `0` when there are no digits |
+| `string.parse_float(text)` | same shape with one optional fraction (`[.digits]`); `0.0` when there are no digits |
+
+Lengths and offsets are bytes of the UTF-8 representation. Negative start or
+non-positive length yields `""`.
+
+## Math
+
+Always-on. Integer helpers keep integers when every argument is an integer;
+floating helpers promote integers and return floats. Transcendentals use x87;
+sqrt/min/max/abs/floor/ceil/round/trunc use SSE.
+
+~~~kith
+output.line("{math.sqrt(9.0)}")
+output.line("{math.sin(math.to_radians(90.0))}")
+output.line("{math.clamp(15, 0, 10)}")
+~~~
+
+| Group | Calls |
+|------|--------|
+| Constants | `math.pi()` `math.tau()` `math.e()` |
+| Scalar | `math.abs` `math.min` `math.max` `math.clamp` `math.sign` |
+| Rounding | `math.floor` `math.ceil` `math.round` `math.trunc` `math.fract` |
+| Powers | `math.sqrt` `math.pow` `math.hypot` `math.exp` `math.log` `math.log2` `math.log10` |
+| Trig | `math.sin` `math.cos` `math.tan` `math.asin` `math.acos` `math.atan` `math.atan2` |
+| Utility | `math.lerp` `math.copy_sign` `math.to_degrees` `math.to_radians` |
+
+Angles for trig are radians. Large-magnitude inputs to `sin`/`cos`/`tan` are only
+partially reduced by the hardware — keep arguments near a sensible range for
+best accuracy.
+
+## File and console input
+
+These builtins are always available (no `#use` required). Paths and text are
+UTF-8 strings. Failures return an empty string or `0` rather than aborting.
+
+`output.write(value)` prints without the trailing newline, so one line can be
+built from several parts — `output.write("sum: ")` followed by
+`output.write(total)` stays on the same line. It accepts the same values as
+`output.line` and also returns `0`.
+
+`output.error(value)` is the same print with a newline, but to standard
+error instead of standard output — the right place for backend logs,
+warnings, and diagnostics that must not pollute piped program output:
+
+~~~kith
+output.line("{answer}")
+output.error("served in {took} ms")
+~~~
+
+~~~kith
+text = file.read("notes.txt")
+ok = file.write("out.txt", text)
+ok = file.append("log.txt", "line\n")
+ok = file.exists("notes.txt")
+line = input.line()
+~~~
+
+| Call | Result |
+|------|--------|
+| `file.read(path)` | whole file as a string, or `""` |
+| `file.write(path, text)` | overwrite file; `1` on success, `0` on failure |
+| `file.append(path, text)` | append text; `1` / `0` |
+| `file.exists(path)` | `1` if the path exists, else `0` |
+| `file.remove(path)` | delete the file; `1` on success, `0` when it is missing or locked |
+| `file.rename(path, newPath)` | move or rename the file; `1` on success, `0` on failure |
+| `file.copy(path, newPath)` | copy the file; overwrites the destination; `1` on success, `0` on failure |
+| `file.list(path)` | names in the directory as a string array, sans `.` and `..`; empty array when missing |
+| `file.size(path)` | byte size of the file, or `0` when it is missing or unreadable |
+| `file.isdir(path)` | `1` when the path is a directory, else `0` |
+| `file.lines(path)` | whole file as a string array split on line breaks, without the breaks; empty array when missing |
+| `input.line()` | one line from stdin without trailing CR/LF, or `""` on EOF |
+
+`file.read` rejects files larger than 64 MiB and returns `""`. There is no binary
+mode, seek API, or open-handle table in this build.
+
+`env.get(name)` reads one environment variable — handy for backend settings
+like ports and keys without a config file:
+
+~~~kith
+port = env.get("PORT")
+if string.length(port) == 0 {
+    port = "8080"
+}
+~~~
+
+A missing variable returns `""`, the same failure style as the file builtins.
+`env.set(name, value)` writes one for the current process and returns `1`
+on success, which is how a program passes settings to tools it launches.
+
+`rand.int(min, max)` returns one integer in `[min, max]` from a fast
+built-in generator (no OS call on the hot path):
+
+~~~kith
+roll = rand.int(1, 6)
+backoff = rand.int(100, 500)
+~~~
+
+When `max` sits below `min` the call returns `min`, so a flipped range can
+never trap or loop. `rand.float()` returns a double in `[0, 1)` from the
+same generator without touching the operating system.
+
+## Built-in functions
+
+For simple duration measurements, `time.start(unit)` starts a high-resolution timer and `time.stop()` stops it and prints the elapsed duration automatically. The zero in the unit literal selects the output unit; it is not a sleep duration:
+
+~~~kith
+time.start(0_ms) // milliseconds
+// or time.start(0_s) for seconds
+// or time.start(0_ns) for nanoseconds
+
+repeat 100000 {
+    result = result + x + y
+}
+
+time.stop()
+~~~
+
+Supported timer unit selectors are `0_ms`, `0_s`, and `0_ns`. The `time.stop()` output includes the selected unit and a newline. Millisecond and second values are rounded to two fractional digits, and nanoseconds are printed as an integer.
+
+For lower-level measurements, `time.nanos()` and `time.micros()` return monotonic timestamps scaled to nanoseconds and microseconds. `time.ticks()` reads raw Windows performance-counter ticks and `time.frequency()` returns ticks per second. Convert differences after measuring so timestamp conversion is not part of the timed section. `time.now()` returns wall-clock milliseconds since the Unix epoch, handy for backend timestamps and log lines. `time.date()` and `time.clock()` format the same wall clock for humans as `YYYY-MM-DD` and `HH:MM:SS`.
+
+The timer's physical resolution depends on Windows and the hardware; more decimal places do not create finer physical precision. A single tiny operation can measure as zero ticks, so use repeated iterations and compare repeated runs for microbenchmarks.
+
+## Draw and color
+
+Import with `#use draw`. Drawing goes to a transparent top-most overlay. The hot
+path keeps colors as packed `AARRGGBB` integers — no heap, no string parse at
+draw time.
+
+### Color forms
+
+~~~kith
+#use draw
+
+a = color(0, 255, 0)          // r, g, b → opaque
+b = color(0x00FF00)           // 24-bit RGB hex → opaque
+c = color(0x8000FF00)         // 32-bit AARRGGBB hex (alpha kept)
+d = color(0, 255, 0, 128)     // r, g, b, a
+e = 0xFF00FF00                // raw packed value, no call
+~~~
+
+All of these produce the same integer type. Prefer a raw `0xAARRGGBB`
+literal or a constant `color(...)` call when the value never changes; both are
+plain integers after packing. On this machine, one million `color(r, g, b)`
+packs measured about 4 ns each (`examples/draw_bench.kth`) — packing stays on
+the integer ALU, never on the heap.
+
+### Circle and line
+
+`draw.circle(x, y, radius, color)` and `draw.line(x1, y1, x2, y2, color)` use
+screen pixels from the top-left:
+
+~~~kith
+#use draw
+
+draw.begin()
+draw.circle(960, 540, 120, color(0, 255, 0))
+draw.line(100, 100, 500, 400, color(255, 0, 0))
+draw.present()
+~~~
+
+`draw.begin()` clears the overlay to transparent. Circles and lines write into
+an off-screen DIB (midpoint / Bresenham). `draw.present()` pushes that buffer
+once with `UpdateLayeredWindow`. Batch every shape for a frame between `begin`
+and `present` — that is the fast path. Calling present per shape forces a full
+screen update each time and is deliberately not the default style.
+
+### Overlay target
+
+By default the overlay is fullscreen. Bind it to a game window so world-to-screen
+coordinates match the client area:
+
+~~~kith
+draw.attach(proc)              // main window of an opened process
+draw.target("AssaultCube")     // or find by title
+w = draw.width()
+h = draw.height()
+~~~
+
+Each `draw.begin()` repositions and resizes the overlay to that client rectangle.
+`sleep` pumps window messages while waiting so the overlay does not freeze.
+
+### ESP helpers
+
+~~~kith
+draw.load_matrix(proc, base + 0x17DFD0)
+if draw.project(x, y, z) {
+    draw.box(proj.x() - 10, proj.y(), proj.x() + 10, proj.y() + 40, color(255, 0, 0))
+}
+~~~
+
+`draw.load_matrix` caches sixteen float32s from the target. `draw.project`
+writes screen pixels read back with `proj.x()` / `proj.y()` and returns 0 when
+the point is behind the camera. `draw.box` draws four lines in one call.
+
+## Process information
+
+Import the process module with `#use process`. Without the directive, the process
+names below are rejected with a diagnostic that names the missing module, so a
+program cannot silently call into the module by accident.
+
+~~~kith
+#use process
+
+func main() {
+    pid = process.current_id()
+    output.line("Current process ID: {pid}")
+}
+~~~
+
+`process.current_id()` returns the Windows process ID of the current program as a
+64-bit integer. It is the only process function that does not need the module
+import.
+
+Command-line arguments arrive as strings, index 0 being the program itself:
+
+~~~kith
+func main() {
+    output.line("count: {sys.args_count()}")
+    name = sys.args(1)
+    output.line("hello, {name}")
+}
+~~~
+
+`sys.args_count()` is the argument count including the program name.
+`sys.args(i)` returns argument `i`, or `""` when `i` is negative or past the
+end. Spaces inside one argument need double quotes on the command line:
+
+~~~console
+program.exe "hello world" 8080
+~~~
+
+There is deliberately no `argv` array to walk: indexed reads keep argument
+handling one obvious call, the same way `array(n)` keeps allocation to one
+call.
+
+Running a child process is one call too. `sys.exec(command)` starts the
+program directly — no shell in between — waits for it, and returns its exit
+code, or `-1` when the program could not start:
+
+~~~kith
+code = sys.exec("cmd /c exit 42")
+output.line("child said: {code}")
+~~~
+
+The window stays hidden while the child runs, so backend tools and build
+scripts stay quiet. Quote program paths with spaces the same way as on the
+command line; shell builtins such as `dir` need an explicit `cmd /c` front,
+because no shell expands them otherwise.
+
+Resolving a name to an address is the same shape. `net.resolve(host)`
+returns the first IPv4 address as dotted text, or `""` when the name does
+not resolve:
+
+~~~kith
+ip = net.resolve("localhost")
+output.line("local: {ip}")
+~~~
+
+An empty host resolves to the local machine address, which is handy for
+logging which interface a backend binds. Only IPv4 comes back; a name with
+only IPv6 records resolves as missing.
+
+Text that travels gets encoded in one call. `string.encode64` and
+`string.decode64` move bytes through standard base64 for tokens, data URLs,
+and basic auth headers, and `string.hash` folds any text into one 64-bit
+FNV-1a fingerprint for checksums and table keys:
+
+~~~kith
+token = string.encode64("user:secret")
+back = string.decode64(token)
+key = string.hash("users:42")
+output.line("{back} {key}")
+~~~
+
+Decoding rejects anything that is not canonical base64 — wrong length,
+misplaced padding, or foreign bytes all come back as `""` rather than
+guessing. Hashing is intentionally not cryptographic; it trades strength
+for a few nanoseconds per byte when all that matters is spreading keys
+evenly. Hex is the same idea in a smaller alphabet:
+`string.encode_hex` doubles each byte into lowercase pairs and
+`string.decode_hex` folds pairs back, returning `""` on odd length or a
+non-hex digit. And `string.lines` splits any text into a string array the
+same way `file.lines` splits a file.
+
+The machine itself answers three calls. `sys.cpu()` is the processor
+count for sizing worker pools, `sys.uptime()` is milliseconds since boot
+for dashboards, and `sys.hostname()` is the computer name for log lines:
+
+~~~kith
+output.line("workers: {sys.cpu()}")
+output.line("up: {sys.uptime()} ms on {sys.hostname()}")
+~~~
+
+Calendars stay as short as clocks. `time.date()` is the local day as
+`YYYY-MM-DD` and `time.clock()` is the local time as `HH:MM:SS`, both
+zero-padded so logs sort as text:
+
+~~~kith
+output.line("{time.date()} {time.clock()}")
+~~~
+
+Windows programs can also hand a document to the desktop. `sys.open(path)`
+asks the shell to open a file, folder, or URL with its default app and
+returns `1`, or `0` when nothing handles it:
+
+~~~kith
+ok = sys.open("report.html")
+~~~
+
+Sockets stay one call per step too. A client connects, sends, reads, and
+closes; every call takes a small integer handle and a bad handle simply
+yields `0` or `""`:
+
+~~~kith
+c = net.connect("example.com", 80)
+sent = net.send(c, "GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")
+page = net.recv(c)
+closed = net.close(c)
+~~~
+
+`net.send` returns the bytes handed over, `net.recv` returns up to 64 KiB
+as a string (`""` when the peer closed or the handle is bad), and
+`net.close` returns `1`. Servers flip the shape: `net.listen(port)` binds
+and listens, `net.accept(handle)` blocks until a client arrives and
+returns its handle:
+
+~~~kith
+srv = net.listen(8080)
+peer = net.accept(srv)
+msg = net.recv(peer)
+net.send(peer, "hi")
+net.close(peer)
+net.close(srv)
+~~~
+
+Handles live in a 64-slot table like process handles; closing frees the
+slot. Binding a port twice fails the second call, which is how a program
+detects that another instance already owns the port.
+
+## Process memory and modules
+
+With `#use process` active, Kith can open another process by image name or by
+process ID and read or write its memory. Every call that targets another process
+takes a handle as its first argument.
+
+~~~kith
+#use process
+
+func main() {
+    proc = open("testgame.exe")
+    if proc == 0 {
+        output.line("process is not running")
+        return 1
+    }
+
+    base = module(proc, "game.exe")
+    value = read64(proc, base + 0x100)
+    output.line("value: {value}")
+
+    write64(proc, base + 0x100, value + 1)
+    close(proc)
+}
+~~~
+
+The example above is the complete program: `open` resolves the image name through
+a toolhelp snapshot and opens the process with query, VM operation, read and write
+access. `module` walks the target's module list with `K32EnumProcessModules` and
+returns the base address of the named image, which is the value offsets are added
+to. `read64` and `write64` transfer through `ReadProcessMemory` and
+`WriteProcessMemory`. `close` releases the handle.
+
+### Handles
+
+`open` and `open_id` return a small integer handle index, not a raw operating
+system handle. Index `0` means the call failed — for example because the image is
+not running or because the access rights were denied. The compiler keeps the real
+handle in an internal table, so a wrong index cannot reach an unrelated kernel
+object, and `close` clears the slot so the index can be reused. At most 64 handles
+can be open at once; `open` returns `0` when the table is full. A program that
+does not close its handles releases them when it exits.
+
+Ending a process takes the same handle. `open` requests terminate rights
+alongside the memory rights, so `kill` works on anything the program could
+open:
+
+~~~kith
+#use process
+
+proc = open("testgame.exe")
+if proc != 0 {
+    kill(proc)
+    close(proc)
+}
+~~~
+
+`kill(handle)` (or `process.kill(handle)`) returns `1` when the target was
+signaled and `0` for a bad handle or a denied request. It only terminates —
+closing the handle stays explicit, the same as after a read or write.
+
+### Reading and writing values
+
+| Call | Meaning |
+|------|---------|
+| `read(handle, address)` | width taken from the target's bitness; returns the value |
+| `write(handle, address, value)` | width taken from the target's bitness; returns the value written, or 0 on failure |
+| `read8(handle, address)` | one byte |
+| `read16(handle, address)` | 16-bit integer |
+| `read32(handle, address)` | 32-bit integer |
+| `read64(handle, address)` | 64-bit integer |
+| `read_float(handle, address)` | 32-bit IEEE-754 value, widened to a Kith float |
+| `read_double(handle, address)` | 64-bit IEEE-754 value |
+| `write8(handle, address, value)` | writes the low byte of the value |
+| `write16(handle, address, value)` | writes the low 16 bits |
+| `write32(handle, address, value)` | writes the low 32 bits |
+| `write64(handle, address, value)` | writes the full 64-bit value |
+| `write_float(handle, address, value)` | writes the value as a 32-bit float |
+| `write_double(handle, address, value)` | writes the value as a 64-bit float |
+
+Integer reads return zero when the transfer fails and floating-point reads return
+`0.0`. Write calls return `1` when the whole value was transferred and `0` when it
+was not. A failed transfer never terminates the program, so a probe into an
+unmapped address is a normal `0` result.
+
+### Automatic width
+
+`read` and `write` take their access width from the target process instead of from
+the call, which is what a script needs when the same code has to work against both
+32- and 64-bit images:
+
+~~~kith
+#use process
+
+proc = open("ac_client.exe")
+base = module(proc, "ac_client.exe")
+localplayer = read(proc, base + 0x0017E0A8)
+health = read(proc, localplayer + 0xEC)
+output.line("health: {health}")
+close(proc)
+~~~
+
+The bitness is resolved once, when `open` or `open_id` succeeds, with a single
+`IsWow64Process` query, and cached next to the handle. Against a 32-bit target
+`read` transfers four bytes and zero-extends the result; against a 64-bit target it
+transfers eight. Because AssaultCube is a 32-bit image, its `LocalPlayer` pointer is
+four bytes wide, so `read` returns the correct address where `read64` would have
+folded the neighbouring bytes into it.
+
+Use the explicit widths when the field you touch has a known size regardless of the
+process: a health value is a 32-bit integer in a 32-bit game, and `read32` says that
+more directly than `read` does.
+
+Addresses are ordinary 64-bit integers. `memory.allocate` returns a pointer, and
+pointer plus integer arithmetic stays a pointer, so
+`read64(handle, memory.allocate(8))` and `read32(handle, base + 0x3c)` both work
+without a cast.
+
+### Blocks of memory
+
+~~~kith
+#use process
+
+func main() {
+    proc = open("testgame.exe")
+    base = module(proc, "testgame.exe")
+
+    buffer = memory.allocate(64)
+    copied = read_bytes(proc, base, buffer, 64)
+    output.line("copied {copied} bytes")
+
+    memory.write64(buffer, 0x41424344)
+    write_bytes(proc, base + 0x200, buffer, 8)
+
+    memory.free(buffer)
+    close(proc)
+}
+~~~
+
+`read_bytes(handle, address, buffer, bytes)` returns the number of bytes actually
+transferred. `write_bytes(handle, address, buffer, bytes)` returns `1` or `0`. The
+destination buffer for a read must be memory this program owns, such as an
+allocation from `memory.allocate`; the compiler passes the address straight to the
+operating system without any bounds check.
+
+### Modules
+
+| Call | Meaning |
+|------|---------|
+| `main_module(handle)` | base address of the first module, which is the main image |
+| `module(handle, name)` | base address of the named module, or `0` |
+| `module_size(handle, name)` | size of the module image in bytes, or `0` |
+
+Module names are compared case-insensitively against the base file name,
+so `"game.exe"` matches `GAME.EXE`. The enumeration is capped at 256 modules, and
+a module that is not loaded yields `0` rather than an error.
+
+### Discovery
+
+~~~kith
+#use process
+
+func main() {
+    names = process.list()
+    output.line("running: {names.length}")
+    pid = process.id("testgame.exe")
+    if pid != 0 {
+        output.line("found: {pid}")
+    }
+}
+~~~
+
+`process.list()` returns every running image name as a string array, so a
+program can discover targets instead of guessing them. `process.id(name)`
+returns the matching process ID or `0`, which feeds straight into
+`open_id`. Both compare case-insensitively like `open` does.
+
+### The process. prefix
+
+Every function above is also available with an explicit prefix, which makes a
+program easier to scan when it mixes process calls with the rest of the standard
+library:
+
+~~~kith
+#use process
+
+func main() {
+    proc = process.open("testgame.exe")
+    base = process.module(proc, "game.exe")
+    value = process.read64(proc, base + 0x100)
+    process.write64(proc, base + 0x100, value + 1)
+    process.close(proc)
+}
+~~~
+
+`process.open`, `process.open_id`, `process.close`, `process.kill`,
+`process.module`, `process.module_size`, `process.main_module` and the typed
+read/write names all
+exist. The short forms are aliases for exactly the same functions.
+A program function with the same name always wins: declaring `func read64(a, b)`
+shadows the intrinsic for that program, which keeps existing code working when the
+module is imported later.
+
+### Limits
+
+The module is a thin mapping of the Windows APIs, so the usual rules of remote
+memory apply. Reading an address that is not mapped returns zero, but writing
+into executable or read-only memory of a live process fails like it would for any
+other caller. Processes that forbid the requested access, such as most protected
+anti-cheat clients, refuse `open` outright and the handle comes back as `0`.
+
+## Memory
+
+~~~kith
+buffer = memory.allocate(64)
+memory.clear(buffer, 64)
+memory.write(buffer + 0x8, 77)
+value = memory.read(buffer + 0x8)
+
+other = memory.allocate(64)
+memory.copy(other, buffer, 64)
+comparison = memory.compare(buffer, other, 64)
+
+buffer = memory.resize(buffer, 128)
+memory.protect(buffer, 8, read, write)
+
+memory.free(other)
+memory.free(buffer)
+~~~
+
+`memory.allocate(bytes)` allocates process-heap memory; `memory.alloc(bytes)` remains as a compatibility alias. `memory.resize(pointer, bytes)` resizes an allocation and returns its new pointer. `memory.read(address)` and `memory.write(address, value)` access 64-bit values; the explicit `read8`, `read64`, `write8`, and `write64` variants remain available. `memory.copy(destination, source, bytes)` copies bytes, `memory.clear(buffer, bytes)` sets bytes to zero, `memory.fill(buffer, bytes, value)` fills every byte with the low 8 bits of `value`, and `memory.compare(first, second, bytes)` returns -1, 0, or 1.
+
+C strings in raw memory — the kind foreign APIs and games keep in structs — move through two helpers:
+
+~~~kith
+name = memory.read_string(player + 0x40)
+output.line("name: {name}")
+
+written = memory.write_string(buf, "Kith")
+~~~
+
+`memory.read_string(address)` copies bytes up to the first NUL (at most 64 KiB) into a fresh heap string; an unterminated region reads as `""`. `memory.write_string(address, text)` copies the text plus its terminator and returns the byte count without it. The destination needs room for the text plus one terminator byte.
+
+`memory.protect(address, bytes, read)`, `memory.protect(address, bytes, execute)`, and `memory.protect(address, bytes, read, write)` change page permissions through Windows `VirtualProtect`. Other accepted mode names are `write` and `noaccess`. The function returns 1 on success and 0 on failure. Protection changes apply to whole memory pages, not just the exact byte range.
+
+`memory.info(address)` reads the current page protection back through `VirtualQuery` — `4` for ordinary read/write heap memory, `2` for read-only pages, `16` for executable code — or `0` when the address cannot be queried at all. It pairs with `protect` to check a change landed:
+
+~~~kith
+buf = memory.allocate(64)
+before = memory.info(buf)
+memory.protect(buf, 64, read)
+after = memory.info(buf)
+memory.protect(buf, 64, read, write)
+memory.free(buf)
+~~~
+
+Restore writability before freeing or exiting: a heap page left read-only
+faults when the runtime releases it, so the check-protect-restore-free order
+above is the safe shape.
+
+Pattern scanning finds bytes in another process without reading it home first:
+
+~~~kith
+#use process
+
+proc = open("testgame.exe")
+base = module(proc, "testgame.exe")
+hit = memory.find(proc, base, module_size(proc, "testgame.exe"), "48 8B ?? ?? 75")
+if hit != 0 {
+    output.line("signature at: {hit}")
+}
+close(proc)
+~~~
+
+`memory.find(handle, base, size, pattern)` reads the region once and returns
+the address of the first match, or `0`. Bytes are hex pairs, spaces separate
+them, and `?` or `??` matches any byte; anything else ends the pattern and
+fails the call. Patterns hold at most 64 bytes and regions at most 256 MiB,
+which covers whole game modules in one call.
+
+Raw pointer operations are intentionally low level and unsafe. Use only valid addresses and allocations owned by the current process; invalid, freed, or incorrectly protected memory can crash or corrupt the program.

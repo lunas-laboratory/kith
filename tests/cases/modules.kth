@@ -1,0 +1,4 @@
+#use "./modules_triple.kth"
+
+output.line("sum: {triple(10)}")
+output.line("double: {triple(20)}")

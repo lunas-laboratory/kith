@@ -1,0 +1,12 @@
+func sum5(a, b, c, d, e) {
+    return a + b + c + d + e
+}
+
+func mix(a, b, c, d, e) {
+    return a + b + c + d + e
+}
+
+func main() {
+    output.line("sum: {sum5(1, 2, 3, 4, 5)}")
+    output.line("mix: {mix(1, 2.5, 3, 4, 5.5)}")
+}

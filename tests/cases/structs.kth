@@ -1,0 +1,11 @@
+struct Point { x y }
+struct Player { health armor speed }
+
+p = Point(10, 20)
+p.y = 99
+output.line("x: {p.x}")
+output.line("y2: {p.y}")
+
+hero = Player(100, 50, 1.5)
+output.line("health: {hero.health}")
+output.line("speed: {hero.speed}")
