@@ -320,10 +320,20 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
             start = end + 1;
         }
     }
+    if (!fs::exists(clang)) {
+        // Visual Studio does not always ship LLVM, and the LLVM installer does
+        // not always edit PATH for the current process; check the usual spots.
+        const std::vector<fs::path> known = {
+            R"(C:\Program Files\LLVM\bin\clang.exe)",
+            R"(C:\Program Files (x86)\LLVM\bin\clang.exe)",
+        };
+        for (const auto& candidate : known)
+            if (fs::exists(candidate)) clang = candidate;
+    }
     const fs::path msvcRoot = vsRoot / "VC" / "Tools" / "MSVC";
     if (!fs::exists(clang)) {
-        std::cerr << "[KITH] LLVM backend requires clang.exe. Install the LLVM "
-                  << "component of Visual Studio or put clang on PATH.\n";
+        std::cerr << "[KITH] LLVM backend requires clang.exe. Install LLVM "
+                  << "(https://releases.llvm.org) or put clang on PATH.\n";
         return false;
     }
 
