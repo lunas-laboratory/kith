@@ -66,6 +66,18 @@ static bool spawnTool(const fs::path& executable, const std::vector<std::string>
 #endif
 }
 
+static fs::path compilerExecutable(const char* argv0) {
+#if defined(_WIN32)
+    char* path = nullptr;
+    if (_get_pgmptr(&path) == 0 && path != nullptr && *path != '\0') return fs::u8path(path);
+#else
+    std::error_code error;
+    const fs::path self = fs::read_symlink("/proc/self/exe", error);
+    if (!error) return self;
+#endif
+    return fs::absolute(fs::u8path(argv0));
+}
+
 static std::string quoteArgument(const std::string& value) {
     std::string quoted = "\"";
     for (const char character : value) {
@@ -569,7 +581,7 @@ int main(int argc, char** argv) {
         if (outputPath.is_relative()) outputPath = fs::current_path() / outputPath;
         outputPath = fs::absolute(outputPath);
 
-        const fs::path compilerPath = fs::absolute(fs::u8path(argv[0]));
+        const fs::path compilerPath = compilerExecutable(argv[0]);
         fs::path metadataPath = outputPath;
         metadataPath += ".kithmeta";
         if (!forceBuild && !keepAssembly && !keepLlvmIr &&
@@ -738,7 +750,7 @@ int main(int argc, char** argv) {
     }
     fs::remove_all(tempDirectory, fsErr);
 
-    const fs::path compilerPath = fs::absolute(fs::u8path(argv[0]));
+    const fs::path compilerPath = compilerExecutable(argv[0]);
     std::error_code compilerCacheError;
     const auto compilerTime = fs::last_write_time(compilerPath, compilerCacheError);
     if (!compilerCacheError) {

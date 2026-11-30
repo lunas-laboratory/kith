@@ -371,7 +371,26 @@ std::string LlvmEmitter::emit(const Program& program) {
     out << runtimeFunctions() << "\n";
     out << byteConstant("@kith_timer_ms_suffix", std::string(" ms") + lineEnding())
         << byteConstant("@kith_timer_s_suffix", std::string(" s") + lineEnding())
-        << byteConstant("@kith_timer_ns_suffix", std::string(" ns") + lineEnding()) << "\n";
+        << byteConstant("@kith_timer_ns_suffix", std::string(" ns") + lineEnding())
+        << byteConstant("@kith_reply_head", "HTTP/1.0 200 OK\r\nContent-Length: ")
+        << byteConstant("@kith_reply_tail", "\r\nConnection: close\r\n\r\n")
+        << byteConstant("@kith_listen_fail_head", "error: cannot listen on port ")
+        << byteConstant("@kith_listen_fail_tail", std::string(" (another program is using it, or it is not allowed)") + lineEnding())
+        << "\n";
+    out << "define internal void @kith_exit(i32 %code) noreturn {\n"
+        << "entry:\n"
+        << "  call void @kith_out_flush()\n"
+        << (portableTarget() ? "  call void @exit(i32 %code)\n"
+                             : "  call void @ExitProcess(i32 %code)\n")
+        << "  unreachable\n"
+        << "}\n\n";
+    out << "define internal ptr @kith_addrinfo_address(ptr %info) {\n"
+        << "entry:\n"
+        << "  %field = getelementptr inbounds i8, ptr %info, i64 "
+        << (portableTarget() ? 24 : 32) << "\n"
+        << "  %address = load ptr, ptr %field, align 8\n"
+        << "  ret ptr %address\n"
+        << "}\n\n";
     out << mathRuntime() << "\n";
     if (processModuleActive_) out << processRuntime() << "\n";
     if (drawModuleActive_) out << drawRuntime() << "\n";
@@ -1601,7 +1620,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 const std::string result = newValue();
                 const std::string helper = name == "net.recv" ? "@kith_net_recv"
                     : name == "net.close" ? "@kith_net_close"
-                    : name == "net.listen" ? "@kith_net_listen" : "@kith_net_accept";
+                    : name == "net.listen" ? "@kith_net_listen_or_stop" : "@kith_net_accept";
                 if (name == "net.recv")
                     body_ << "  " << result << " = call ptr " << helper << "(i64 " << first.operand
                           << ")\n";
@@ -1618,11 +1637,12 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << host.operand << ", i64 " << port.operand << ")\n";
                 return {result, ValueType::Integer};
             }
-            if (name == "net.send") {
+            if (name == "net.send" || name == "net.reply") {
                 Value handle = castValue(emitExpression(*expression.arguments[0]), ValueType::Integer);
                 Value text = castValue(emitExpression(*expression.arguments[1]), ValueType::String);
                 const std::string result = newValue();
-                body_ << "  " << result << " = call i64 @kith_net_send(i64 "
+                body_ << "  " << result << " = call i64 @"
+                      << (name == "net.send" ? "kith_net_send" : "kith_net_reply") << "(i64 "
                       << handle.operand << ", ptr " << text.operand << ")\n";
                 return {result, ValueType::Integer};
             }
@@ -4007,8 +4027,7 @@ read:
   %missing = icmp eq ptr %res, null
   br i1 %missing, label %cleanup.empty, label %addr
 addr:
-  %ai.ptr = getelementptr inbounds i8, ptr %res, i64 32
-  %sa = load ptr, ptr %ai.ptr, align 8
+  %sa = call ptr @kith_addrinfo_address(ptr %res)
   %ip.ptr = getelementptr inbounds i8, ptr %sa, i64 4
   %ip = load i32, ptr %ip.ptr, align 4
   %dotted = call ptr @inet_ntoa(i32 %ip)
@@ -5696,15 +5715,13 @@ socket:
   br i1 %bad.sock, label %cleanup.res.zero, label %setport
 setport:
   %res = load ptr, ptr %res.slot, align 8
-  %ai.ptr = getelementptr inbounds i8, ptr %res, i64 32
-  %sa = load ptr, ptr %ai.ptr, align 8
+  %sa = call ptr @kith_addrinfo_address(ptr %res)
   %port.ptr = getelementptr inbounds i8, ptr %sa, i64 2
   %port16 = trunc i64 %port to i16
   %swapped = call i16 @llvm.bswap.i16(i16 %port16)
   store i16 %swapped, ptr %port.ptr, align 2
   %len.ptr = getelementptr inbounds i8, ptr %res, i64 16
-  %len64 = load i64, ptr %len.ptr, align 8
-  %len = trunc i64 %len64 to i32
+  %len = load i32, ptr %len.ptr, align 4
   %ok = call i32 @connect(ptr %sock, ptr %sa, i32 %len)
   %good = icmp eq i32 %ok, 0
   br i1 %good, label %connected, label %close.zero
@@ -5773,6 +5790,34 @@ free.empty:
   br label %empty
 empty:
   ret ptr @kith_empty_string
+}
+
+define internal i64 @kith_net_listen_or_stop(i64 %port) {
+entry:
+  %server = call i64 @kith_net_listen(i64 %port)
+  %failed = icmp eq i64 %server, 0
+  br i1 %failed, label %stop, label %done
+stop:
+  call void @kith_print_err(ptr @kith_listen_fail_head)
+  call void @kith_print_err_i64(i64 %port)
+  call void @kith_print_err(ptr @kith_listen_fail_tail)
+  call void @kith_exit(i32 1)
+  unreachable
+done:
+  ret i64 %server
+}
+
+define internal i64 @kith_net_reply(i64 %index, ptr %text) {
+entry:
+  %length.narrow = call i32 @lstrlenA(ptr %text)
+  %length = zext i32 %length.narrow to i64
+  %digits = call ptr @kith_string_from_int(i64 %length)
+  %head = call ptr @kith_string_concat(ptr @kith_reply_head, ptr %digits)
+  %header = call ptr @kith_string_concat(ptr %head, ptr @kith_reply_tail)
+  %message = call ptr @kith_string_concat(ptr %header, ptr %text)
+  %sent = call i64 @kith_net_send(i64 %index, ptr %message)
+  %closed = call i64 @kith_net_close(i64 %index)
+  ret i64 %sent
 }
 
 define internal i64 @kith_net_close(i64 %index) {

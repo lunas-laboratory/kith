@@ -253,7 +253,7 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 1;
         return true;
     }
-    if (name == "net.connect" || name == "net.send") {
+    if (name == "net.connect" || name == "net.send" || name == "net.reply") {
         arity = 2;
         return true;
     }
@@ -588,7 +588,7 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             if (expression.text == "net.resolve" || expression.text == "net.recv")
                 return expression.type = ValueType::String;
             if (expression.text == "net.connect" || expression.text == "net.send" ||
-                expression.text == "net.close" || expression.text == "net.listen" ||
+                expression.text == "net.reply" || expression.text == "net.close" || expression.text == "net.listen" ||
                 expression.text == "net.accept")
                 return expression.type = ValueType::Integer;
             if (expression.text == "file.lines" ||
@@ -1173,14 +1173,15 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             diagnostics_.error(expression.pos, "K246",
                 expression.text + " expects a string.",
                 "Pass the text to convert as a string.");
-        if ((expression.text == "net.connect" || expression.text == "net.send") &&
+        if ((expression.text == "net.connect" || expression.text == "net.send" ||
+             expression.text == "net.reply") &&
             expression.arguments.size() >= 2) {
             if (expression.arguments.front()->type != ValueType::Unknown &&
                 expression.arguments.front()->type != ValueType::Integer &&
-                expression.text == "net.send")
+                expression.text != "net.connect")
                 diagnostics_.error(expression.pos, "K227",
-                    "net.send expects a socket handle as its first argument.",
-                    "Use the handle returned by net.connect or net.accept.");
+                    expression.text + " expects a socket handle as its first argument.",
+                    "Use the handle returned by net.accept.");
             if (expression.text == "net.connect" &&
                 expression.arguments.front()->type != ValueType::Unknown &&
                 expression.arguments.front()->type != ValueType::String)
@@ -1194,12 +1195,12 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                 diagnostics_.error(expression.pos, "K218",
                     "net.connect expects a numeric port as its second argument.",
                     "Pass the port number, for example 80.");
-            if (expression.text == "net.send" &&
+            if (expression.text != "net.connect" &&
                 expression.arguments[1]->type != ValueType::Unknown &&
                 expression.arguments[1]->type != ValueType::String)
                 diagnostics_.error(expression.pos, "K246",
-                    "net.send expects text as its second argument.",
-                    "Pass the bytes to send as a string.");
+                    expression.text + " expects text as its second argument.",
+                    "Pass the text to send as a string, for example \"hello\".");
         }
         if ((expression.text == "net.recv" || expression.text == "net.close" ||
              expression.text == "net.accept") && !expression.arguments.empty() &&

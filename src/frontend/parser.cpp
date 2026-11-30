@@ -844,6 +844,23 @@ ExprPtr Parser::parsePrimary() {
     return expression;
 }
 
+std::size_t Parser::interpolationEnd(const std::string& raw, std::size_t at) {
+    int depth = 1;
+    while (at < raw.size()) {
+        const char c = raw[at];
+        if (c == '"') {
+            ++at;
+            while (at < raw.size() && raw[at] != '"') at += raw[at] == '\\' ? 2 : 1;
+        } else if (c == '{') {
+            ++depth;
+        } else if (c == '}' && --depth == 0) {
+            return at;
+        }
+        ++at;
+    }
+    return std::string::npos;
+}
+
 ExprPtr Parser::parseString(const Token& token) {
     auto expression = std::make_unique<Expr>();
     expression->kind = Expr::Kind::String;
@@ -865,7 +882,7 @@ ExprPtr Parser::parseString(const Token& token) {
             literal.push_back(raw[cursor++]);
             continue;
         }
-        const std::size_t closing = raw.find('}', cursor + 1);
+        const std::size_t closing = interpolationEnd(raw, cursor + 1);
         if (closing == std::string::npos) {
             diagnostics_.error(token.pos, "K106", "Unclosed string interpolation.",
                                "Close the expression with }, or write \\{ for a literal brace.");

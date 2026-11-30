@@ -1,0 +1,12 @@
+server = net.listen(18431)
+client = net.connect("127.0.0.1", 18431)
+visitor = net.accept(server)
+sent = net.reply(visitor, "hello")
+answer = net.recv(client)
+net.close(client)
+net.close(server)
+
+output.line("sent: {sent}")
+output.line("status: {string.starts_with(answer, "HTTP/1.0 200 OK")}")
+output.line("length: {string.has(answer, "Content-Length: 5")}")
+output.line("body: {string.ends_with(answer, "hello")}")

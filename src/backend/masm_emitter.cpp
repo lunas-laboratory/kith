@@ -215,6 +215,10 @@ std::string MasmEmitter::emit(const Program& program) {
            << "kith_timer_prefix db \"Laufzeit: \", 0\n"
            << "kith_zero db \"0\", 0\n"
            << "kith_empty_string db 0\n"
+           << "kith_reply_head db \"HTTP/1.0 200 OK\", 13, 10, \"Content-Length: \", 0\n"
+           << "kith_reply_tail db 13, 10, \"Connection: close\", 13, 10, 13, 10, 0\n"
+           << "kith_listen_fail_head db \"error: cannot listen on port \", 0\n"
+           << "kith_listen_fail_tail db \" (another program is using it, or it is not allowed)\", 13, 10, 0\n"
            << "kith_timer_ms_suffix db \" ms\", 13, 10, 0\n"
            << "kith_timer_s_suffix db \" s\", 13, 10, 0\n"
            << "kith_timer_ns_suffix db \" ns\", 13, 10, 0\n"
@@ -2080,7 +2084,8 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 code_ << "    mov rcx, rax\n"
                       << "    call kith_net_resolve\n";
             } else if (expression.text == "net.connect" ||
-                       expression.text == "net.send") {
+                       expression.text == "net.send" ||
+                       expression.text == "net.reply") {
                 emitExpression(function, *expression.arguments[0], depth + 2);
                 code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
                 emitExpression(function, *expression.arguments[1], depth + 2);
@@ -2088,8 +2093,9 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                     code_ << "    cvttsd2si rax, xmm0\n";
                 code_ << "    mov rdx, rax\n"
                       << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
-                      << "    call " << (expression.text == "net.connect"
-                                            ? "kith_net_connect" : "kith_net_send")
+                      << "    call " << (expression.text == "net.connect" ? "kith_net_connect"
+                                            : expression.text == "net.send" ? "kith_net_send"
+                                                                            : "kith_net_reply")
                       << "\n";
             } else if (expression.text == "net.recv" ||
                        expression.text == "net.close" ||
@@ -2102,7 +2108,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                       << "    call "
                       << (expression.text == "net.recv" ? "kith_net_recv"
                           : expression.text == "net.close" ? "kith_net_close"
-                          : expression.text == "net.listen" ? "kith_net_listen"
+                          : expression.text == "net.listen" ? "kith_net_listen_or_stop"
                                                             : "kith_net_accept")
                       << "\n";
             } else if (expression.text == "file.lines") {
@@ -4166,6 +4172,62 @@ kith_net_close_zero:
     pop rbx
     ret
 kith_net_close ENDP
+
+kith_net_listen_or_stop PROC
+    push rbx
+    sub rsp, 20h
+    mov rbx, rcx
+    call kith_net_listen
+    test rax, rax
+    jz kith_net_listen_or_stop_fail
+    add rsp, 20h
+    pop rbx
+    ret
+kith_net_listen_or_stop_fail:
+    lea rcx, kith_listen_fail_head
+    call kith_print_err
+    mov rcx, rbx
+    call kith_print_err_i64
+    lea rcx, kith_listen_fail_tail
+    call kith_print_err
+    mov ecx, 1
+    call ExitProcess
+    int 3
+kith_net_listen_or_stop ENDP
+
+kith_net_reply PROC
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 20h
+    mov rbx, rcx
+    mov rsi, rdx
+    mov rcx, rsi
+    call lstrlenA
+    mov ecx, eax
+    call kith_string_from_int
+    mov rdx, rax
+    lea rcx, kith_reply_head
+    call kith_string_concat
+    mov rcx, rax
+    lea rdx, kith_reply_tail
+    call kith_string_concat
+    mov rcx, rax
+    mov rdx, rsi
+    call kith_string_concat
+    mov rdx, rax
+    mov rcx, rbx
+    call kith_net_send
+    mov rdi, rax
+    mov rcx, rbx
+    call kith_net_close
+    mov rax, rdi
+    add rsp, 20h
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+kith_net_reply ENDP
 kith_net_listen PROC
     push rbx
     push rsi

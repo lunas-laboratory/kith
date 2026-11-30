@@ -30,3 +30,29 @@ sources=(
 
 "$cxx" -std=c++20 -O2 -w "${sources[@]}" -o kith
 echo "built $root/kith"
+
+bin_dir="$HOME/.local/bin"
+mkdir -p "$bin_dir"
+if [ -e "$bin_dir/kith" ] && [ ! -L "$bin_dir/kith" ]; then
+    echo "warning: $bin_dir/kith already exists and is not a link to Kith; leaving it alone" >&2
+    exit 0
+fi
+ln -sf "$root/kith" "$bin_dir/kith"
+
+case ":$PATH:" in
+    *":$bin_dir:"*)
+        echo "kith is on your PATH: type kith in any folder"
+        ;;
+    *)
+        case "${SHELL:-}" in
+            *zsh) rc="$HOME/.zshrc" ;;
+            *) rc="$HOME/.bashrc" ;;
+        esac
+        line='export PATH="$HOME/.local/bin:$PATH"'
+        if ! grep -qxF "$line" "$rc" 2>/dev/null; then
+            printf '\n%s\n' "$line" >>"$rc"
+        fi
+        echo "added $bin_dir to your PATH in $rc"
+        echo "open a new terminal (or run: source $rc), then type kith in any folder"
+        ;;
+esac
