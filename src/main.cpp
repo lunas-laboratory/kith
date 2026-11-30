@@ -302,11 +302,28 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
 #else
     const fs::path vsRoot = vcvars.parent_path().parent_path()
         .parent_path().parent_path();
-    const fs::path clang = vsRoot / "VC" / "Tools" / "Llvm" / "bin" / "clang.exe";
+    fs::path clang = vsRoot / "VC" / "Tools" / "Llvm" / "bin" / "clang.exe";
+    if (!fs::exists(clang)) {
+        // Visual Studio does not always ship LLVM; an LLVM install on PATH works too.
+        const char* pathVariable = std::getenv("PATH");
+        std::string search = pathVariable ? pathVariable : "";
+        std::size_t start = 0;
+        while (start <= search.size() && clang.empty()) {
+            const std::size_t end = search.find(';', start);
+            const std::string entry = search.substr(start,
+                end == std::string::npos ? std::string::npos : end - start);
+            if (!entry.empty()) {
+                const fs::path candidate = fs::path(entry) / "clang.exe";
+                if (fs::exists(candidate)) clang = candidate;
+            }
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    }
     const fs::path msvcRoot = vsRoot / "VC" / "Tools" / "MSVC";
     if (!fs::exists(clang)) {
-        std::cerr << "[KITH] LLVM backend requires clang.exe. Expected: "
-                  << clang.string() << "\\n";
+        std::cerr << "[KITH] LLVM backend requires clang.exe. Install the LLVM "
+                  << "component of Visual Studio or put clang on PATH.\n";
         return false;
     }
 
