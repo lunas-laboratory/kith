@@ -28,8 +28,13 @@ jobs:
       - name: Install LLVM
         shell: pwsh
         run: |
-          choco install llvm --no-progress -y
-          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+          }
+          $clang = (Get-Command clang -ErrorAction SilentlyContinue).Source
+          if (-not $clang) { throw "clang was not installed" }
+          Write-Host "clang: $clang"
+          Split-Path -Parent $clang | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Run tests (llvm backend)
         shell: pwsh
         run: .\tests\smoke.ps1 -Backend llvm
