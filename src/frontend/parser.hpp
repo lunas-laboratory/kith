@@ -38,6 +38,7 @@ private:
     StmtPtr parseForClause();
     StmtPtr parseRepeat();
     StmtPtr parseMatch();
+    StmtPtr parseGlobal();
     ExprPtr makeName(const std::string& name, SourcePos pos) const;
     ExprPtr makeInteger(std::int64_t value, SourcePos pos) const;
     ExprPtr makeBinary(std::string op, ExprPtr left, ExprPtr right, SourcePos pos) const;
@@ -57,5 +58,6 @@ private:
     std::size_t current_ = 0;
     int nextSynthetic_ = 0;
     std::unordered_set<std::string> topLevelVariables_;
+    std::vector<GlobalDecl>* globalDecls_ = nullptr;
 };
 }

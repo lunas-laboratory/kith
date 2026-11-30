@@ -45,6 +45,48 @@ The statements run top to bottom exactly as if they were the body of `main`. Str
 
 Declarations still work the same way: the first assignment to a name sets its type, and `fixed` prevents reassignment. Because there is no function boundary, every name in a top-level script lives in the same scope.
 
+### Top-level variables in functions
+
+Variables created by top-level statements are global, with the same rules as
+Python. A function can read them directly:
+
+~~~kith
+func show() {
+    output.line("visits: {count}")
+}
+
+count = 3
+show()
+~~~
+
+A function that assigns a name gets its own local variable, so it can never
+change a top-level variable by accident. To change one, the function says so
+with `global`:
+
+~~~kith
+func add_visit() {
+    global count
+    count += 1
+}
+~~~
+
+`global a, b` names several at once, and it applies to the whole function.
+Changing a field or element of a top-level struct or array (`origin.x += 1`,
+`numbers[i] = 0`) needs no `global`, because it does not replace the variable
+itself.
+
+The compiler checks the mistakes Python only reports while running:
+
+- assigning a top-level name without `global` and reading it first, such as
+  `count += 1` (K258);
+- calling a function before a top-level variable it uses has a value, also
+  through other functions it calls (K259);
+- `global` for a name that is not a top-level variable (K257), for a
+  parameter (K256), or outside a function (K124).
+
+A program written with `func main()` has no top-level variables; pass values
+to other functions as parameters instead.
+
 ## Multi-file programs
 
 `#use "path.kth"` pulls another source file into the same program. Paths are

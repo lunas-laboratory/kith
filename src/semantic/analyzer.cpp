@@ -52,7 +52,9 @@ bool Analyzer::analyze(Program& program) {
                            "Add func main() { output.line(\"Hello, Kith!\") } as the entry point.");
 
     for (auto& function : program.functions) collectSlots(function);
+    resolveGlobals(program);
     inferTypes(program);
+    computeGlobalNeeds(program);
 
     for (auto& function : program.functions) {
         Names initialized;
@@ -78,6 +80,7 @@ void Analyzer::collectSlots(Function& function) {
     function.slotTypes.assign(function.slotNames.size(), ValueType::Unknown);
     function.slotElementTypes.assign(function.slotNames.size(), ValueType::Unknown);
     function.slotStructNames.assign(function.slotNames.size(), std::string());
+    function.slotGlobal.assign(function.slotNames.size(), false);
     function.parameterTypes.assign(function.parameters.size(), ValueType::Unknown);
 
     Names seen;
@@ -857,6 +860,7 @@ void Analyzer::inferTypes(Program& program) {
             }
             if (function.name == "main") function.returnType = ValueType::Integer;
         }
+        syncGlobals(program);
         if (!typesChanged_) break;
     }
 
@@ -881,6 +885,7 @@ void Analyzer::inferTypes(Program& program) {
         if (function.name == "main") function.returnType = ValueType::Integer;
     }
 
+    syncGlobals(program);
     typesChanged_ = false;
     for (auto& function : program.functions) {
         inferStatements(function, function.body);
@@ -890,6 +895,7 @@ void Analyzer::inferTypes(Program& program) {
                 setReturnType(function, inferExpression(function, *last->expression));
         }
     }
+    syncGlobals(program);
 }
 
 void Analyzer::checkExpression(Function& function, const Expr& expression, const Names& initialized) {
@@ -900,9 +906,18 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         if (found == function.slots.end()) {
             diagnostics_.error(expression.pos, "K205", "Unknown variable '" + expression.text + "'.",
                                "Declare it with an assignment before reading it.");
+        } else if (&function != script_ && isGlobalSlot(function, expression.text)) {
+            return;
         } else if (!initialized.count(expression.text)) {
-            diagnostics_.error(expression.pos, "K206", "Variable '" + expression.text + "' may be read before it is assigned.",
-                               "Assign a value before using this variable on every control-flow path.");
+            if (&function != script_ && topLevelVariables_.count(expression.text))
+                diagnostics_.error(expression.pos, "K258",
+                    "'" + expression.text + "' is assigned in this function, so here it is a new local variable "
+                        "without a value, not the top-level '" + expression.text + "'.",
+                    "To change the top-level variable, write global " + expression.text +
+                        " at the start of the function.");
+            else
+                diagnostics_.error(expression.pos, "K206", "Variable '" + expression.text + "' may be read before it is assigned.",
+                                   "Assign a value before using this variable on every control-flow path.");
         }
         return;
     }
@@ -1057,6 +1072,8 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                     "' expects " + std::to_string(functionIt->second) + " argument(s), but got " +
                     std::to_string(expression.arguments.size()) + ".",
                     "Make the call match the declared parameter list.");
+            } else if (&function == script_) {
+                checkGlobalsReady(expression, initialized);
             }
         }
         for (const auto& argument : expression.arguments)
@@ -1558,6 +1575,10 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                 if (fixedNames.count(statement->name) && !statement->isFixed) {
                     diagnostics_.error(statement->pos, "K211", "Cannot reassign fixed value '" + statement->name + "'.",
                                        "Remove fixed if the value should change.");
+                } else if (&function != script_ && isGlobalSlot(function, statement->name) &&
+                           topLevelFixed_.count(statement->name)) {
+                    diagnostics_.error(statement->pos, "K211", "Cannot reassign fixed value '" + statement->name + "'.",
+                                       "It is fixed at the top level of the program; remove fixed there if it should change.");
                 }
                 if (statement->isFixed) {
                     if (initialized.count(statement->name))

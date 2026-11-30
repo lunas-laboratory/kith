@@ -75,6 +75,7 @@ Token Lexer::identifier() {
     if (word == "for") return make(TokenKind::For, word, pos);
     if (word == "repeat") return make(TokenKind::Repeat, word, pos);
     if (word == "match") return make(TokenKind::Match, word, pos);
+    if (word == "global") return make(TokenKind::Global, word, pos);
     if (word == "break") return make(TokenKind::Break, word, pos);
     if (word == "continue") return make(TokenKind::Continue, word, pos);
     if (word == "return") return make(TokenKind::Return, word, pos);

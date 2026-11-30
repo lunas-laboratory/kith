@@ -23,6 +23,7 @@ sources=(
     src/frontend/loader.cpp
     src/semantic/analyzer.cpp
     src/semantic/constants.cpp
+    src/semantic/globals.cpp
     src/optimizer/optimizer.cpp
     src/backend/masm_emitter.cpp
     src/backend/llvm_emitter.cpp

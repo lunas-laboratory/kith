@@ -43,6 +43,7 @@ bool Parser::takesName(TokenKind kind) const {
         case TokenKind::For:
         case TokenKind::Repeat:
         case TokenKind::Match:
+        case TokenKind::Global:
         case TokenKind::Break:
         case TokenKind::Continue:
         case TokenKind::Return:
@@ -156,6 +157,7 @@ Program Parser::parse(bool allowEntry) {
         } else {
             Function implicitMain;
             implicitMain.name = "main";
+            implicitMain.topLevel = true;
             implicitMain.pos = topLevelPos;
             implicitMain.body = std::move(topLevel);
             program.functions.push_back(std::move(implicitMain));
@@ -192,7 +194,10 @@ Function Parser::parseFunction() {
     consume(TokenKind::RightParen, "Expected ) after function parameters.");
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { to start the function body.");
+    std::vector<GlobalDecl>* enclosing = globalDecls_;
+    globalDecls_ = &function.globalDecls;
     function.body = parseBlock();
+    globalDecls_ = enclosing;
     match(TokenKind::Semicolon);
     return function;
 }
@@ -317,6 +322,7 @@ StmtPtr Parser::parseStatement() {
     if (match(TokenKind::For)) return parseFor();
     if (match(TokenKind::Repeat)) return parseRepeat();
     if (match(TokenKind::Match)) return parseMatch();
+    if (match(TokenKind::Global)) return parseGlobal();
     if (match(TokenKind::Break)) {
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Break;
@@ -617,6 +623,21 @@ StmtPtr Parser::parseRepeat() {
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { after the repeat count.");
     statement->body = parseBlock();
+    return statement;
+}
+
+StmtPtr Parser::parseGlobal() {
+    const SourcePos pos = tokens_[current_ - 1].pos;
+    if (!globalDecls_)
+        diagnostics_.error(pos, "K124", "global can only be used inside a function.",
+            "Variables at the top level are already global; write global name inside a function to change one.");
+    do {
+        const Token name = consume(TokenKind::Identifier, "Expected a variable name after global.");
+        if (globalDecls_ && !name.text.empty()) globalDecls_->push_back(GlobalDecl{name.text, name.pos});
+    } while (match(TokenKind::Comma));
+    auto statement = std::make_unique<Stmt>();
+    statement->kind = Stmt::Kind::Block;
+    statement->pos = pos;
     return statement;
 }
 

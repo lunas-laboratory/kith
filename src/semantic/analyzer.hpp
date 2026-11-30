@@ -41,6 +41,17 @@ private:
     void checkStatements(Function& function, const std::vector<StmtPtr>& statements,
                          Names& initialized, Names& fixedNames, int loopDepth = 0);
     void checkExpression(Function& function, const Expr& expression, const Names& initialized);
+    bool isGlobalSlot(const Function& function, const std::string& name) const;
+    void markGlobal(Function& function, const std::string& name);
+    void resolveGlobals(Program& program);
+    void syncGlobals(Program& program);
+    void computeGlobalNeeds(Program& program);
+    void needsInStatements(const Function& function, const std::vector<StmtPtr>& statements,
+                           Names& ready, Names& needs);
+    void needsInStatement(const Function& function, const Stmt& statement, Names& ready, Names& needs);
+    void needsInExpression(const Function& function, const Expr& expression,
+                           const Names& ready, Names& needs);
+    void checkGlobalsReady(const Expr& call, const Names& initialized);
 
     Diagnostics& diagnostics_;
     Program* program_ = nullptr;
@@ -50,5 +61,9 @@ private:
     std::unordered_map<std::string, std::size_t> functionArities_;
     std::unordered_map<std::string, Function*> functionsByName_;
     std::unordered_map<std::string, StructDef*> structsByName_;
+    Function* script_ = nullptr;
+    Names topLevelVariables_;
+    Names topLevelFixed_;
+    std::unordered_map<std::string, Names> globalNeeds_;
 };
 }

@@ -49,6 +49,7 @@ private:
     void pickRegs(const Function& function);
     const char* slotReg(int slot) const;
     const char* nameReg(const Function& function, const Expr& expression) const;
+    std::string slotMemory(int slot) const;
     void storeSlot(int slot);
     void loadSlot(int slot);
     const char* spillReg() const;
@@ -72,6 +73,7 @@ private:
     void emitEpilogue();
     void emitAsFloat64(const Function& function, const Expr& expression, int depth);
 
+    const Function* currentFunction_ = nullptr;
     std::unordered_map<int, std::string> slotRegs_;
     std::vector<std::string> usedRegs_;
     bool needSpill_ = false;

@@ -1,0 +1,70 @@
+struct Point {
+    x
+    y
+}
+
+func add_visit() {
+    global count
+    count += 1
+}
+
+func show() {
+    output.line("visits: {count}")
+}
+
+func greet() {
+    output.line("{greeting}, {names[0]} and {names.length - 1} more")
+}
+
+func remember(name) {
+    global names
+    names = array.push(names, name)
+}
+
+func move() {
+    global origin, scale
+    origin.x += 5
+    scale *= 2.5
+}
+
+func countdown(n) {
+    global calls
+    calls += 1
+    if n > 0 {
+        countdown(n - 1)
+    }
+}
+
+func shadow() {
+    total = 100
+    return total
+}
+
+func double_all() {
+    for i = 0 to numbers.length {
+        numbers[i] *= 2
+    }
+}
+
+count = 0
+greeting = "hello"
+names = ["ada"]
+origin = Point(1, 2)
+scale = 2.0
+calls = 0
+total = 7
+numbers = [1, 2, 3]
+
+add_visit()
+add_visit()
+show()
+remember("linus")
+remember("grace")
+greet()
+move()
+output.line("origin.x: {origin.x} scale: {scale}")
+countdown(4)
+output.line("calls: {calls}")
+output.line("shadow: {shadow()} total: {total}")
+double_all()
+output.line("numbers: {numbers[0]} {numbers[1]} {numbers[2]}")

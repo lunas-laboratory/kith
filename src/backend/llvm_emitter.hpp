@@ -45,6 +45,7 @@ private:
     std::string newValue();
     std::string newLabel(const std::string& prefix);
     std::string newAlloca(const std::string& type, const std::string& prefix);
+    std::string slotPointer(int slot) const;
     std::string llvmType(ValueType type) const;
     Value castValue(Value value, ValueType target);
     std::string runtimeFunctions() const;

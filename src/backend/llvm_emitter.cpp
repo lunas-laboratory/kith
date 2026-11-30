@@ -364,6 +364,14 @@ std::string LlvmEmitter::emit(const Program& program) {
             << "@kith_process_modules = internal global [256 x ptr] zeroinitializer, align 8\n"
             << "@kith_process_needed = internal global i32 0, align 4\n"
             << "@kith_process_name = internal global [260 x i8] zeroinitializer, align 1\n";
+    for (const auto& function : program.functions) {
+        if (!function.topLevel) continue;
+        for (std::size_t i = 0; i < function.slotGlobal.size(); ++i) {
+            if (!function.slotGlobal[i]) continue;
+            out << "@kith_global_" << function.slotNames[i] << " = internal global "
+                << llvmType(function.slotTypes[i]) << " zeroinitializer, align 8\n";
+        }
+    }
     for (const auto& definition : stringDefinitions_) out << definition;
     out << "\n";
     if (portableTarget())
@@ -422,6 +430,13 @@ std::string LlvmEmitter::llvmType(ValueType type) const {
         case ValueType::Integer: return "i64";
     }
     return "i64";
+}
+
+std::string LlvmEmitter::slotPointer(int slot) const {
+    const auto index = static_cast<std::size_t>(slot);
+    if (index < currentFunction_->slotGlobal.size() && currentFunction_->slotGlobal[index])
+        return "@kith_global_" + currentFunction_->slotNames[index];
+    return "%slot." + std::to_string(slot);
 }
 
 std::string LlvmEmitter::newValue() {
@@ -502,6 +517,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
     terminated_ = false;
 
     for (std::size_t i = 0; i < function.slotNames.size(); ++i) {
+        if (i < function.slotGlobal.size() && function.slotGlobal[i]) continue;
         const ValueType slotType = i < function.slotTypes.size()
             ? function.slotTypes[i] : ValueType::Integer;
         allocas_ << "  %slot." << i << " = alloca " << llvmType(slotType) << ", align 8\n";
@@ -513,7 +529,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
         const ValueType type = i < function.parameterTypes.size()
             ? function.parameterTypes[i] : ValueType::Integer;
         body_ << "  store " << llvmType(type) << " %arg" << i
-              << ", ptr %slot." << slot->second << ", align 8\n";
+              << ", ptr " << slotPointer(slot->second) << ", align 8\n";
     }
 
     const bool implicitReturn = function.name != "main" &&
@@ -628,7 +644,7 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
                 ? currentFunction_->slotTypes[index] : ValueType::Integer;
             Value value = castValue(emitExpression(*statement.expression), target);
             body_ << "  store " << llvmType(target) << " " << value.operand
-                  << ", ptr %slot." << slot->second << ", align 8\n";
+                  << ", ptr " << slotPointer(slot->second) << ", align 8\n";
             break;
         }
         case Stmt::Kind::Expression:
@@ -849,7 +865,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 ? currentFunction_->slotTypes[index] : ValueType::Integer;
             const std::string value = newValue();
             body_ << "  " << value << " = load " << llvmType(type)
-                  << ", ptr %slot." << found->second << ", align 8\n";
+                  << ", ptr " << slotPointer(found->second) << ", align 8\n";
             return {value, type};
         }
         case Expr::Kind::Unary: {
