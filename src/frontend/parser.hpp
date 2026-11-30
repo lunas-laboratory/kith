@@ -47,6 +47,7 @@ private:
     ExprPtr parseUnary();
     ExprPtr parsePrimary();
     ExprPtr parseString(const Token& token);
+    static std::size_t interpolationEnd(const std::string& raw, std::size_t at);
     int precedence(TokenKind kind) const;
     void recoverStatement();
 

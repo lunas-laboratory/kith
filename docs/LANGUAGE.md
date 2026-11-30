@@ -365,6 +365,9 @@ output.line("total: {total}")       // interpolation
 output.line("json: \{\"n\": {n}\}")  // json: {"n": 5}
 ~~~
 
+An interpolation may contain any expression, including calls that take
+strings: `"{string.upper("hi")}"` is `HI`.
+
 The current compiler writes strings as UTF-8 bytes.
 
 Strings support `.length` (byte count, same as `string.length`) and these helpers:
@@ -750,9 +753,28 @@ net.close(peer)
 net.close(srv)
 ~~~
 
+A web server answers in one call: `net.reply(client, text)` sends `text`
+as a complete HTTP response (status `200 OK` with the right
+`Content-Length`), closes the connection, and returns the bytes sent:
+
+~~~kith
+server = net.listen(8080)
+while true {
+    client = net.accept(server)
+    net.reply(client, "hello from kith")
+}
+~~~
+
 Handles live in a 64-slot table like process handles; closing frees the
-slot. Binding a port twice fails the second call, which is how a program
-detects that another instance already owns the port.
+slot.
+
+When `net.listen` cannot open its port — another program already uses it,
+or the system does not allow it — the program stops with exit code 1 and
+says so on stderr:
+
+~~~console
+error: cannot listen on port 8080 (another program is using it, or it is not allowed)
+~~~
 
 ## Process memory and modules
 

@@ -202,11 +202,32 @@ Token Lexer::stringLiteral() {
         line_ == 1 ? baseColumn_ + column_ - 1 : column_};
     advance();
     std::string raw;
-    while (peek() != '\0' && peek() != '"') {
+    int depth = 0;
+    while (peek() != '\0' && (peek() != '"' || depth > 0)) {
         if (peek() == '\n') {
             diagnostics_.error(pos, "K003", "String literal cannot cross a physical line.",
                                "Close the string on this line or use \\n for a newline.");
             break;
+        }
+        if (depth > 0) {
+            if (peek() == '{') ++depth;
+            else if (peek() == '}') --depth;
+            else if (peek() == '"') {
+                raw.push_back(advance());
+                while (peek() != '\0' && peek() != '\n' && peek() != '"') {
+                    if (peek() == '\\') raw.push_back(advance());
+                    if (peek() != '\0' && peek() != '\n') raw.push_back(advance());
+                }
+                if (peek() == '"') raw.push_back(advance());
+                continue;
+            }
+            raw.push_back(advance());
+            continue;
+        }
+        if (peek() == '{') {
+            ++depth;
+            raw.push_back(advance());
+            continue;
         }
         if (peek() == '\\') {
             const SourcePos escapePos{file_, baseLine_ + line_ - 1,

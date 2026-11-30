@@ -56,6 +56,7 @@ run_case bitwise "and: 10" "or: 171" "xor: 85" "not: -171" "shl: 2720" "sar: -11
     "shr: 15" "wrap: 1" "prec: 1" "mask: -4294967296" "fnv: 1748694682"
 run_case compound "total: 5" "element: 43" "steps: 12" "int: 3 -3" "float: 3.500000000" \
     "saturate: 9223372036854775807"
+run_case net "sent: 62" "status: 1" "length: 1" "body: 1"
 run_case match "d0: zero" "d2: small" "d50: medium" "d100: large" "before stop: 2"
 run_case literals "mb: 3145728" "name: kith" "neg: -2.500000000" "sep: 1000000" "bin: 15" \
     "exp: 1500.000000000" "braces: {x}" "hex: KI"
@@ -76,6 +77,23 @@ check_diagnostic() {
         echo "[PASS] diagnostic $code"
     fi
 }
+
+busy_source="$out/busy_port.kth"
+printf '%s\n' 'first = net.listen(18433)' 'second = net.listen(18433)' 'output.line("still running")' >"$busy_source"
+if ./kith --build "$busy_source" -out "$out/busy_port" --force >/dev/null 2>&1; then
+    busy_log="$("$out/busy_port" 2>&1)" && busy_exit=0 || busy_exit=$?
+    if [ "$busy_exit" -eq 1 ] && grep -qF "cannot listen on port 18433" <<<"$busy_log" &&
+        ! grep -qF "still running" <<<"$busy_log"; then
+        echo "[PASS] busy port stops"
+    else
+        echo "[FAIL] busy port stops (exit $busy_exit)"
+        echo "$busy_log"
+        failures=$((failures + 1))
+    fi
+else
+    echo "[FAIL] busy port stops (compile)"
+    failures=$((failures + 1))
+fi
 
 comment_source="$out/comments.kth"
 printf '%s\n' 'x = 1 // line' '/* block /* nested */ still a block */' 'output.line("comments: {x}")' >"$comment_source"

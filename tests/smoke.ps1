@@ -67,11 +67,33 @@ Invoke-KithCase "bitwise"  -Expected @("and: 10", "or: 171", "xor: 85", "not: -1
                                        "mask: -4294967296", "fnv: 1748694682")
 Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "int: 3 -3",
                                        "float: 3.500000000", "saturate: 9223372036854775807")
+Invoke-KithCase "net"      -Expected @("sent: 62", "status: 1", "length: 1", "body: 1")
 Invoke-KithCase "match"    -Expected @("d0: zero", "d2: small", "d50: medium", "d100: large",
                                        "before stop: 2")
 Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.500000000",
                                        "sep: 1000000", "bin: 15", "exp: 1500.000000000",
                                        "braces: {x}", "hex: KI")
+
+$BusySource = Join-Path $BuildDirectory "busy_port.kth"
+$BusyProgram = Join-Path $BuildDirectory "busy_port.exe"
+Set-Content -Path $BusySource -Value @(
+    "first = net.listen(18433)",
+    "second = net.listen(18433)",
+    'output.line("still running")'
+)
+& $Compiler --build $BusySource -out $BusyProgram --force --backend $Backend --opt-level $OptLevel 2>&1 | Out-Null
+$PreviousPreference = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$BusyLog = & $BusyProgram 2>&1 | Out-String
+$BusyExit = $LASTEXITCODE
+$ErrorActionPreference = $PreviousPreference
+if ($BusyExit -eq 1 -and $BusyLog.Contains("cannot listen on port 18433") -and !$BusyLog.Contains("still running")) {
+    Write-Host "[PASS] busy port stops" -ForegroundColor Green
+} else {
+    Write-Host ("[FAIL] busy port stops (exit " + $BusyExit + ")") -ForegroundColor Red
+    Write-Host $BusyLog
+    $Failures++
+}
 
 $CommentSource = Join-Path $BuildDirectory "comments.kth"
 $CommentProgram = Join-Path $BuildDirectory "comments.exe"

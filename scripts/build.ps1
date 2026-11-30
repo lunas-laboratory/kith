@@ -30,3 +30,15 @@ try {
     Pop-Location
 }
 Write-Host "Built $Output" -ForegroundColor Green
+
+$EnvironmentKey = Get-Item "HKCU:\Environment"
+$UserPath = $EnvironmentKey.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+$Entries = @($UserPath -split ";" | Where-Object { $_ -ne "" })
+if ($Entries -notcontains $Root) {
+    Set-ItemProperty -Path "HKCU:\Environment" -Name "Path" -Value ((@($Entries) + $Root) -join ";") -Type ExpandString
+    [Environment]::SetEnvironmentVariable("KITH_HOME", $Root, "User")
+    Write-Host "Added $Root to your PATH. Open a new terminal, then type kith in any folder." -ForegroundColor Cyan
+} else {
+    Write-Host "kith is on your PATH: type kith in any folder." -ForegroundColor Cyan
+}
+if (($env:Path -split ";") -notcontains $Root) { $env:Path = "$env:Path;$Root" }
