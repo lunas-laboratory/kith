@@ -324,15 +324,14 @@ std::string LlvmEmitter::emit(const Program& program) {
     out << mathRuntime() << "\n";
     if (processModuleActive_) out << processRuntime() << "\n";
     if (drawModuleActive_) out << drawRuntime() << "\n";
-    out << "define void @kith_start() {\n"
+    out << (portableTarget() ? "define void @main() {\n" : "define void @kith_start() {\n")
         << "entry:\n"
         << "  call void @kith_init_args()\n"
         << "  %exit.code.i64 = call i64 @kith_fn_main()\n"
         << "  %exit.code = trunc i64 %exit.code.i64 to i32\n";
-    if (portableTarget())
-        out << "  call void @exit(i32 %exit.code)\n";
-    else
-        out << "  call void @ExitProcess(i32 %exit.code)\n";
+    out << (portableTarget()
+        ? "  call void @exit(i32 %exit.code)\n"
+        : "  call void @ExitProcess(i32 %exit.code)\n");
     out << "  unreachable\n"
         << "}\n\n"
         << functions_.str();
@@ -6709,9 +6708,6 @@ zero:
 std::string LlvmEmitter::posixRuntime() const {
     return R"LLVM(
 ; --- POSIX shims for the shared runtime --------------------------------
-@kith_stdin = external global ptr
-@kith_stdout = external global ptr
-@kith_stderr = external global ptr
 @kith_shim_dir = internal global ptr null, align 8
 @kith_shim_ent = internal global ptr null, align 8
 )LLVM" R"LLVM(
@@ -6788,23 +6784,14 @@ entry:
   %is.in = icmp eq i32 %which, -10
   br i1 %is.in, label %in, label %out
 in:
-  %stdin = load ptr, ptr @kith_stdin, align 8
-  %in.fd = ptrtoint ptr %stdin to i64
-  %in.ptr = inttoptr i64 %in.fd to ptr
-  ret ptr %in.ptr
+  ret ptr inttoptr (i64 0 to ptr)
 out:
   %is.err = icmp eq i32 %which, -12
   br i1 %is.err, label %err, label %plain
 err:
-  %stderr = load ptr, ptr @kith_stderr, align 8
-  %err.fd = ptrtoint ptr %stderr to i64
-  %err.ptr = inttoptr i64 %err.fd to ptr
-  ret ptr %err.ptr
+  ret ptr inttoptr (i64 2 to ptr)
 plain:
-  %stdout = load ptr, ptr @kith_stdout, align 8
-  %out.fd = ptrtoint ptr %stdout to i64
-  %out.ptr = inttoptr i64 %out.fd to ptr
-  ret ptr %out.ptr
+  ret ptr inttoptr (i64 1 to ptr)
 }
 
 define internal i32 @WriteFile(ptr %handle, ptr %buffer, i32 %length, ptr %written, ptr %overlapped) {
