@@ -1,0 +1,14 @@
+n = 20000000
+flags = array(n + 1, 1)
+count = 0
+for i = 2 to n + 1 {
+    if flags[i] == 1 {
+        count = count + 1
+        j = i * i
+        while j <= n {
+            flags[j] = 0
+            j = j + i
+        }
+    }
+}
+output.line("primes: {count}")

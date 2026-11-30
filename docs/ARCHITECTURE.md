@@ -4,11 +4,12 @@
 
 1. **Load sources** — read the entry `.kth` file and every `#use "file.kth"` it transitively requests, resolve paths relative to the importer, detect cycles, and merge into one `Program`.
 2. **Lex** — produce tokens with file, line and column information per loaded source.
-3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`.
-4. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program.
-5. **Optimize** — apply local constant folding before code generation.
-6. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-7. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
+3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop.
+4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, from any file) and substitute the literal at each use (`semantic/constants.cpp`).
+5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program.
+6. **Optimize** — apply local constant folding before code generation.
+7. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
+8. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
@@ -37,6 +38,16 @@ set of OS primitives, so the Windows build links kernel32/user32/gdi32 and
 the Linux build supplies libc implementations of the same names (see
 `LlvmEmitter::posixRuntime`). Everything above that seam — strings, arrays,
 files, math, formatting — is one body of code used by both platforms.
+
+Standard output goes through a 64 KiB buffer in both runtimes
+(`kith_print` / `kith_out_flush`): line-buffered when stdout is a console
+(`GetConsoleMode`, `isatty` on POSIX), block-buffered otherwise, and flushed
+before stderr output, stdin reads, `sys.exec`, `sleep` and process exit.
+Anything new that writes to stdout or ends the process must keep that rule.
+
+On POSIX the entry point is a normal `main(argc, argv)`, so `sys.args` sees
+the exact argument vector; Windows splits `GetCommandLineA` like the C
+runtime does.
 
 Practical constraints worth remembering:
 - In LLVM IR helpers, every `alloca` must sit in the `entry` block: allocas in later blocks lower to dynamic stack allocation, which needs `__chkstk` — a symbol the freestanding Windows link line does not provide, so the build fails at link time.

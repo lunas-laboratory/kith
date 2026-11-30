@@ -1,5 +1,13 @@
 # Kith language reference — alpha
 
+## Comments
+
+~~~kith
+// to the end of the line
+/* a block comment, which may span lines
+   /* and nest */ like this */
+~~~
+
 ## Functions
 
 ~~~kith
@@ -33,7 +41,7 @@ value = read64(proc, base + 0x100)
 close(proc)
 ~~~
 
-The statements run top to bottom exactly as if they were the body of `main`. Top-level statements must come before any `func` declaration, and a program cannot mix them with a hand-written `func main()`; both cases are rejected with a diagnostic rather than guessed at.
+The statements run top to bottom exactly as if they were the body of `main`. Structs and functions are declared first and the top-level statements follow them, and a program cannot mix top-level statements with a hand-written `func main()`; both cases are rejected with a diagnostic rather than guessed at.
 
 Declarations still work the same way: the first assignment to a name sets its type, and `fixed` prevents reassignment. Because there is no function boundary, every name in a top-level script lives in the same scope.
 
@@ -81,6 +89,32 @@ fixed max_energy = 9
 ~~~
 
 The first assignment establishes a variable's type. Type inference can refine integers to floating point where needed; incompatible types are reported during semantic analysis. fixed prevents reassignment.
+
+### Program constants
+
+A top-level `fixed` whose value is built only from literals, operators and
+other constants is a constant of the whole program. Every function sees it,
+in every file, and it may sit next to a hand-written `func main()`:
+
+~~~kith
+fixed KB = 1024
+fixed BUFFER = 64 * KB
+fixed GREETING = "hello"
+
+func buffer_pages() {
+    return BUFFER / 4096
+}
+~~~
+
+Constants are folded at compile time and replaced by their value at every
+use, so they cost nothing at run time. They may refer to each other in any
+order and across `#use` files; a cycle is an error (K253), as is a value
+that cannot be computed, such as `1 / 0`. A constant cannot be reassigned
+(K211), and a parameter cannot take a constant's name (K255).
+
+A top-level `fixed` that reads a variable or calls a function — for example
+`fixed proc = open("game.exe")` — is an ordinary value local to `main`, as
+before. Imported files may only declare constants (K123).
 
 ## Control flow
 
@@ -144,18 +178,102 @@ Everyday loops stay small:
 Logical **and** / **or** use `&&` and `||` with short-circuit evaluation
 (the right side runs only when needed). Results are `0` or `1`.
 
+### Compound assignment
+
+`x op= value` is shorthand for `x = x op value` for every arithmetic and
+bitwise operator: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`,
+`>>=`, `>>>=`. It works on variables, struct fields and array elements:
+
+~~~kith
+total += price
+flags |= 0x4
+p.x -= 1
+nums[i] *= 2
+for i = 0; i < n; i += 2 { ... }
+~~~
+
+The target is read and written in the same place, so it may not contain a
+function call (`nums[next()] += 1` is K119) — store the index first.
+
+### match
+
+`match` compares one value against a list of arms and runs the first that
+fits:
+
+~~~kith
+match code {
+    200 { output.line("ok") }
+    301, 302 { output.line("redirect") }
+    400 to 500 { output.line("client error") }
+    else { output.line("other") }
+}
+~~~
+
+An arm lists one or more values separated by commas, or a half-open range
+`low to high` (`low` included, `high` excluded, like `for i = a to b`).
+Strings and floats match with `==` the same way integers do. The value is
+evaluated once, arms never fall through, and the optional `else` arm must
+come last (K122). `break` and `continue` inside an arm still refer to the
+enclosing loop.
+
 ## Expressions
 
-Available operations:
-- Unary - and !
-- Numeric +, -, *, /
-- Integer remainder %
-- Comparisons ==, !=, <, <=, >, >=
-- Logical `&&` and `||` (short-circuit; result is 0 or 1)
-- Parentheses to control grouping
-- Array index `a[i]`
+Available operations, from loosest to tightest binding:
 
-Arithmetic uses signed 64-bit integers or IEEE-754 double-precision floating point. Integer literals may be decimal (`256`) or hexadecimal (`0x100`). There is no implicit floating-point remainder. Overflow behavior is not yet a fully specified part of the language.
+| Precedence | Operators | Meaning |
+|-----------|-----------|---------|
+| 1 | `\|\|` | logical or (short-circuit, result 0 or 1) |
+| 2 | `&&` | logical and (short-circuit, result 0 or 1) |
+| 3 | `==` `!=` `<` `<=` `>` `>=` | comparison (result 0 or 1) |
+| 4 | `\|` | bitwise or |
+| 5 | `^` | bitwise xor |
+| 6 | `&` | bitwise and |
+| 7 | `<<` `>>` `>>>` | shift left, arithmetic shift right, logical shift right |
+| 8 | `+` `-` | add, subtract |
+| 9 | `*` `/` `%` | multiply, divide, integer remainder |
+| unary | `-` `!` `~` | negate, logical not, bitwise not |
+
+Parentheses control grouping, and `a[i]` indexes an array. Unlike C, the
+bitwise operators bind tighter than comparisons, so `flags & 1 == 0` means
+`(flags & 1) == 0`.
+
+Arithmetic uses signed 64-bit integers or IEEE-754 double-precision floating
+point. Integer arithmetic wraps on overflow (two's complement). Integer
+division or remainder by zero is undefined behavior, as in C. There is no
+floating-point remainder.
+
+Bitwise operators take integers or addresses and produce integers; floats
+are rejected (K251). `>>` keeps the sign, `>>>` shifts in zeros. A shift
+count uses its low six bits, as on x86-64, so `1 << 64` is `1` and every
+shift is defined.
+
+### Numeric literals
+
+~~~kith
+count = 1_000_000          // _ between digits is ignored
+mask = 0xFFFF_0000         // hexadecimal
+bits = 0b1010_1010         // binary
+rate = 2.5e-3              // float with exponent
+all = 0xFFFFFFFFFFFFFFFF   // hex and binary spell a full 64-bit pattern: -1
+~~~
+
+Decimal integers must fit in a signed 64-bit value.
+
+### Conversions
+
+`int(x)` converts a float to an integer by truncating toward zero; values
+beyond the 64-bit range clamp to the nearest limit and NaN becomes `0`.
+`int(address)` gives the numeric value of a pointer. `float(n)` converts an
+integer to a float. Integers already promote to floats automatically in
+mixed arithmetic, so `float` is only needed to force float division:
+
+~~~kith
+whole = int(3.9)              // 3
+average = float(total) / count
+~~~
+
+Text is converted with `string.parse_int` / `string.parse_float` and
+`string.from_int` / `string.from_float`.
 
 ## Arrays
 
@@ -238,7 +356,16 @@ output.line("Result: {value}")
 output.line("A literal newline follows:\nnext line")
 ~~~
 
-Supported string escapes are \n, \r, \t, \", and \\. Interpolations are expressions between braces. The current compiler writes strings as UTF-8 bytes.
+Supported string escapes are `\n`, `\r`, `\t`, `\"`, `\\`, `\xHH` (one byte in
+hexadecimal) and `\{` / `\}` for literal braces. Interpolations are
+expressions between unescaped braces:
+
+~~~kith
+output.line("total: {total}")       // interpolation
+output.line("json: \{\"n\": {n}\}")  // json: {"n": 5}
+~~~
+
+The current compiler writes strings as UTF-8 bytes.
 
 Strings support `.length` (byte count, same as `string.length`) and these helpers:
 
@@ -312,6 +439,13 @@ best accuracy.
 
 These builtins are always available (no `#use` required). Paths and text are
 UTF-8 strings. Failures return an empty string or `0` rather than aborting.
+
+Standard output is buffered, the same way C's stdio buffers it: when stdout
+is a console or terminal every completed line appears immediately, and when
+it is redirected to a file or pipe the output is written in 64 KiB blocks.
+The buffer is flushed before `output.error`, `input.line`, `sys.exec` and
+`sleep`, and when the program exits — normally or through `sys.exit` — so
+prompts and interleaved stderr stay in order.
 
 `output.write(value)` prints without the trailing newline, so one line can be
 built from several parts — `output.write("sum: ")` followed by
@@ -475,7 +609,9 @@ the point is behind the camera. `draw.box` draws four lines in one call.
 
 ## Process information
 
-Import the process module with `#use process`. Without the directive, the process
+Import the process module with `#use process`. It maps the Windows process
+APIs and is only available when building for Windows; other targets report
+an error instead of building. Without the directive, the process
 names below are rejected with a diagnostic that names the missing module, so a
 program cannot silently call into the module by accident.
 

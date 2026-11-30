@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build the Kith compiler on Linux / macOS.
-# Requires a C++20 compiler (clang++ or g++).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,6 +22,7 @@ sources=(
     src/frontend/parser.cpp
     src/frontend/loader.cpp
     src/semantic/analyzer.cpp
+    src/semantic/constants.cpp
     src/optimizer/optimizer.cpp
     src/backend/masm_emitter.cpp
     src/backend/llvm_emitter.cpp

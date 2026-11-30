@@ -46,15 +46,23 @@ for n in nums {
 output.line("sum: {add(total, 5)}")
 ```
 
-Loops are `while`, `repeat n`, `for i = 0 to n`, and `for x in array`.
-There is no `||`-free gotcha: `&&` and `||` both short-circuit.
+Loops are `while`, `repeat n`, `for i = 0 to n`, and `for x in array`;
+`match` picks between values and ranges. `&&` and `||` both short-circuit.
 
 ## What exists
 
 Integers, floats, strings, arrays, structs, functions with up to 32
-parameters, file and console I/O, string helpers, math, memory access,
-`#use` for splitting a program across files, and optional `process` / `draw`
-modules for Windows work.
+parameters, program-wide constants, bitwise operators and compound
+assignment, `match`, file and console I/O (buffered like C stdio), string
+helpers, math, memory access, `#use` for splitting a program across files,
+and optional `process` / `draw` modules for Windows work.
+
+## Performance
+
+Kith code goes through LLVM at `-O2`, so compute-bound code lands where
+equivalent C compiled by clang does. `bench/run.sh` builds each benchmark
+as Kith and as C (clang and gcc) and prints best-of-three times; measure on
+your own machine rather than trusting a number in a README.
 
 ## Tests
 

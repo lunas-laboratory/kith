@@ -45,6 +45,27 @@ struct Expr {
     ExprPtr right;
 };
 
+inline ExprPtr cloneExpr(const Expr& expression) {
+    auto copy = std::make_unique<Expr>();
+    copy->kind = expression.kind;
+    copy->type = expression.type;
+    copy->elementType = expression.elementType;
+    copy->structName = expression.structName;
+    copy->fieldIndex = expression.fieldIndex;
+    copy->pos = expression.pos;
+    copy->integer = expression.integer;
+    copy->floating = expression.floating;
+    copy->text = expression.text;
+    for (const auto& part : expression.stringParts)
+        copy->stringParts.push_back({part.text,
+            part.expression ? cloneExpr(*part.expression) : nullptr, part.pos});
+    for (const auto& argument : expression.arguments)
+        copy->arguments.push_back(cloneExpr(*argument));
+    if (expression.left) copy->left = cloneExpr(*expression.left);
+    if (expression.right) copy->right = cloneExpr(*expression.right);
+    return copy;
+}
+
 struct Branch {
     ExprPtr condition;
     std::vector<StmtPtr> body;
@@ -85,6 +106,12 @@ struct Function {
     std::vector<std::string> slotStructNames;
 };
 
+struct Constant {
+    std::string name;
+    SourcePos pos;
+    ExprPtr value;
+};
+
 struct SourceImport {
     std::string path;
     SourcePos pos;
@@ -93,6 +120,7 @@ struct SourceImport {
 struct Program {
     std::vector<StructDef> structs;
     std::vector<Function> functions;
+    std::vector<Constant> constants;
     std::unordered_map<std::string, bool> modules;
     std::vector<SourceImport> imports;
 };

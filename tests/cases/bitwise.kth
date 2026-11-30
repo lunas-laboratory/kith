@@ -1,0 +1,21 @@
+a = compiler.black_box(0b1010_1010)
+n = compiler.black_box(4)
+m = compiler.black_box(-1)
+
+output.line("and: {a & 0xF}")
+output.line("or: {a | 1}")
+output.line("xor: {a ^ 0xFF}")
+output.line("not: {~a}")
+output.line("shl: {a << n}")
+output.line("sar: {-a >> n}")
+output.line("shr: {m >>> 60}")
+output.line("wrap: {1 << (n + 60)}")
+output.line("prec: {a & 1 == 0}")
+output.line("mask: {0xFFFFFFFF00000000}")
+
+hash = compiler.black_box(0x811C9DC5)
+for byte in [104, 105] {
+    hash ^= byte
+    hash = (hash * 0x01000193) & 0xFFFFFFFF
+}
+output.line("fnv: {hash}")

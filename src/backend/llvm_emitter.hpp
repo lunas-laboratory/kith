@@ -34,6 +34,7 @@ private:
     Value emitProcessCall(const Expr& expression, BuiltinOp op);
     Value emitDrawCall(const Expr& expression, BuiltinOp op);
     void emitStringParts(const Expr& expression);
+    Value emitStringValue(const Expr& expression);
     void emitOutput(const Expr& expression);
     void emitValuePrint(const Value& value);
     void emitStringPartsErr(const Expr& expression);

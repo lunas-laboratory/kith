@@ -55,12 +55,39 @@ Invoke-KithCase "basics"   -Expected @("sum: 15", "double: 30", "tail: 42")
 Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
-Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1")
+Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1",
+                                       "label: items: 3, ratio: 1.500000000, tag: hello (40)")
 Invoke-KithCase "math"     -Expected @("sqrt: 3.000000000", "sin90: 1.000000000", "pi_value: 3.14")
 Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.500000000")
 Invoke-KithCase "files"    -Expected @("write: 1", "text: hello", "missing: 0")
 Invoke-KithCase "modules"  -Expected @("sum: 30", "double: 60")
 Invoke-KithCase "params"   -Expected @("sum: 15", "mix: 16.000000000")
+Invoke-KithCase "bitwise"  -Expected @("and: 10", "or: 171", "xor: 85", "not: -171", "shl: 2720",
+                                       "sar: -11", "shr: 15", "wrap: 1", "prec: 1",
+                                       "mask: -4294967296", "fnv: 1748694682")
+Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "int: 3 -3",
+                                       "float: 3.500000000", "saturate: 9223372036854775807")
+Invoke-KithCase "match"    -Expected @("d0: zero", "d2: small", "d50: medium", "d100: large",
+                                       "before stop: 2")
+Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.500000000",
+                                       "sep: 1000000", "bin: 15", "exp: 1500.000000000",
+                                       "braces: {x}", "hex: KI")
+
+$CommentSource = Join-Path $BuildDirectory "comments.kth"
+$CommentProgram = Join-Path $BuildDirectory "comments.exe"
+Set-Content -Path $CommentSource -Value @(
+    "x = 1 // line",
+    "/* block /* nested */ still a block */",
+    'output.line("comments: {x}")'
+)
+$CommentBuild = & $Compiler --build $CommentSource -out $CommentProgram --force --backend $Backend --opt-level $OptLevel 2>&1 | Out-String
+if ($LASTEXITCODE -eq 0 -and ((& $CommentProgram | Out-String).Trim() -eq "comments: 1")) {
+    Write-Host "[PASS] comments" -ForegroundColor Green
+} else {
+    Write-Host "[FAIL] comments" -ForegroundColor Red
+    Write-Host $CommentBuild
+    $Failures++
+}
 
 $InvalidSource = Join-Path $PSScriptRoot "_invalid.kth"
 try {

@@ -1,0 +1,23 @@
+func describe(n) {
+    match n {
+        0 { return "zero" }
+        1, 2, 3 { return "small" }
+        10 to 100 { return "medium" }
+        else { return "large" }
+    }
+    return ""
+}
+
+output.line("d0: {describe(0)}")
+output.line("d2: {describe(2)}")
+output.line("d50: {describe(50)}")
+output.line("d100: {describe(100)}")
+
+count = 0
+for word in ["a", "b", "stop", "c"] {
+    match word {
+        "stop" { break }
+        else { count += 1 }
+    }
+}
+output.line("before stop: {count}")

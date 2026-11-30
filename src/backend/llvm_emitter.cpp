@@ -13,6 +13,21 @@ std::string functionSymbol(const std::string& name) {
     return "@kith_fn_" + name;
 }
 
+const char* lineEnding() {
+    return portableTarget() ? "\n" : "\r\n";
+}
+
+std::string byteConstant(const std::string& label, const std::string& text) {
+    std::ostringstream definition;
+    definition << label << " = private unnamed_addr constant [" << (text.size() + 1)
+               << " x i8] c\"";
+    for (const unsigned char byte : text)
+        definition << "\\" << std::uppercase << std::hex << std::setw(2)
+                   << std::setfill('0') << static_cast<unsigned int>(byte);
+    definition << "\\00\", align 1\n";
+    return definition.str();
+}
+
 std::string doubleConstant(double value) {
     std::ostringstream out;
     out << "0x" << std::uppercase << std::hex << std::setw(16)
@@ -43,18 +58,20 @@ std::string LlvmEmitter::emit(const Program& program) {
             function.name == "main" ? ValueType::Integer : function.returnType;
         functionNames_.insert(function.name);
     }
+    if (processModuleActive_ && portableTarget()) {
+        error_ = "the process module (#use process) is only available on Windows targets.";
+        return {};
+    }
     for (const auto& function : program.functions) emitFunction(function);
     if (hasError()) return {};
 
     std::ostringstream out;
-    out << (portableTarget()
-        ? "; Kith LLVM AOT backend. Target: x86_64 Linux / System V ABI.\n"
-        : "; Kith LLVM AOT backend. Target: Windows x64 / MSVC ABI.\n")
-        << "source_filename = \"kith-generated\"\n";
+    out << "source_filename = \"kith-generated\"\n";
     if (!portableTarget())
         out << "target triple = \"x86_64-pc-windows-msvc\"\n\n"
         << "declare ptr @GetStdHandle(i32)\n"
         << "declare i32 @WriteFile(ptr, ptr, i32, ptr, ptr)\n"
+        << "declare i32 @GetConsoleMode(ptr, ptr)\n"
         << "declare i32 @ReadFile(ptr, ptr, i32, ptr, ptr)\n"
         << "declare ptr @CreateFileA(ptr, i32, i32, ptr, i32, i32, ptr)\n"
         << "declare i32 @GetFileSizeEx(ptr, ptr)\n"
@@ -132,7 +149,31 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "@kith_rand_seed = internal global i64 11400714819323198485, align 8\n"
         << "@kith_argc = internal global i64 0, align 8\n"
         << "@kith_argv = internal global [64 x ptr] zeroinitializer, align 8\n"
-        << "@kith_cmdline = internal global [32768 x i8] zeroinitializer, align 1\n"
+        ;
+    if (portableTarget())
+        out << "define internal void @kith_init_args(i32 %argc, ptr %argv) {\n"
+            << "entry:\n"
+            << "  %wide = sext i32 %argc to i64\n"
+            << "  %fits = icmp ult i64 %wide, 64\n"
+            << "  %count = select i1 %fits, i64 %wide, i64 64\n"
+            << "  br label %loop\n"
+            << "loop:\n"
+            << "  %i = phi i64 [ 0, %entry ], [ %next, %copy ]\n"
+            << "  %more = icmp ult i64 %i, %count\n"
+            << "  br i1 %more, label %copy, label %done\n"
+            << "copy:\n"
+            << "  %from = getelementptr inbounds ptr, ptr %argv, i64 %i\n"
+            << "  %arg = load ptr, ptr %from, align 8\n"
+            << "  %to = getelementptr inbounds [64 x ptr], ptr @kith_argv, i64 0, i64 %i\n"
+            << "  store ptr %arg, ptr %to, align 8\n"
+            << "  %next = add i64 %i, 1\n"
+            << "  br label %loop\n"
+            << "done:\n"
+            << "  store i64 %count, ptr @kith_argc, align 8\n"
+            << "  ret void\n"
+            << "}\n";
+    else
+        out << "@kith_cmdline = internal global [32768 x i8] zeroinitializer, align 1\n"
         << "define internal void @kith_init_args() {\n"
         << "entry:\n"
         << "  %cmd = call ptr @GetCommandLineA()\n"
@@ -204,11 +245,17 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "end.token:\n"
         << "  %r.end = phi ptr [ %pr, %plain ], [ %pr, %plain.check ], [ %r2, %quote.end ]\n"
         << "  %w.end = phi ptr [ %pw, %plain ], [ %pw, %plain.check ], [ %w2, %quote.end ]\n"
+        << "  %sep = load i8, ptr %r.end, align 1\n"
+        << "  %sep.space = icmp eq i8 %sep, 32\n"
+        << "  %sep.tab = icmp eq i8 %sep, 9\n"
+        << "  %sep.blank = or i1 %sep.space, %sep.tab\n"
+        << "  %r.after = getelementptr inbounds i8, ptr %r.end, i64 1\n"
+        << "  %r.resume = select i1 %sep.blank, ptr %r.after, ptr %r.end\n"
         << "  store i8 0, ptr %w.end, align 1\n"
         << "  %w.next = getelementptr inbounds i8, ptr %w.end, i64 1\n"
         << "  br label %postskip\n"
         << "postskip:\n"
-        << "  %r.post = phi ptr [ %r.end, %end.token ], [ %r.post.next, %postskip ]\n"
+        << "  %r.post = phi ptr [ %r.resume, %end.token ], [ %r.post.next, %postskip ]\n"
         << "  %ch.post = load i8, ptr %r.post, align 1\n"
         << "  %sp.post = icmp eq i8 %ch.post, 32\n"
         << "  %tab.post = icmp eq i8 %ch.post, 9\n"
@@ -218,8 +265,8 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "done:\n"
         << "  store i64 %n, ptr @kith_argc, align 8\n"
         << "  ret void\n"
-        << "}\n"
-        << "define internal i64 @kith_args_count() {\n"
+        << "}\n";
+    out << "define internal i64 @kith_args_count() {\n"
         << "entry:\n"
         << "  %n = load i64, ptr @kith_argc, align 8\n"
         << "  ret i64 %n\n"
@@ -258,7 +305,9 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "declare double @llvm.round.f64(double)\n"
         << "declare i16 @llvm.bswap.i16(i16)\n"
         << "declare double @llvm.minnum.f64(double, double)\n"
-        << "declare double @llvm.maxnum.f64(double, double)\n";
+        << "declare double @llvm.maxnum.f64(double, double)\n"
+        << "declare i64 @llvm.fptosi.sat.i64.f64(double)\n"
+        << "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n";
     if (processModuleActive_)
         out << "declare ptr @OpenProcess(i32, i32, i32)\n"
             << "declare ptr @CreateToolhelp32Snapshot(i32, i32)\n"
@@ -274,10 +323,7 @@ std::string LlvmEmitter::emit(const Program& program) {
             << "declare i32 @TerminateProcess(ptr, i32)\n"
             << "@kith_process_table = internal global [64 x i64] zeroinitializer, align 8\n"
             << "@kith_process_wide = internal global [64 x i64] zeroinitializer, align 8\n"
-            << "@kith_process_moduleinfo = internal global [3 x i64] zeroinitializer, align 8\n"
-            << "@kith_process_modules = internal global [256 x ptr] zeroinitializer, align 8\n"
-            << "@kith_process_needed = internal global i32 0, align 4\n"
-            << "@kith_process_name = internal global [260 x i8] zeroinitializer, align 1\n";
+            ;
     if (drawModuleActive_)
         out << "declare ptr @GetModuleHandleA(ptr)\n"
             << "declare i32 @GetSystemMetrics(i32)\n"
@@ -312,7 +358,9 @@ std::string LlvmEmitter::emit(const Program& program) {
             << "@kith_draw_ppt = internal global [8 x i8] zeroinitializer, align 4\n"
             << "@kith_draw_size = internal global [8 x i8] zeroinitializer, align 4\n"
             << "@kith_draw_msg = internal global [48 x i8] zeroinitializer, align 8\n"
-            << "@kith_process_moduleinfo = internal global [3 x i64] zeroinitializer, align 8\n"
+            ;
+    if (processModuleActive_ || drawModuleActive_)
+        out << "@kith_process_moduleinfo = internal global [3 x i64] zeroinitializer, align 8\n"
             << "@kith_process_modules = internal global [256 x ptr] zeroinitializer, align 8\n"
             << "@kith_process_needed = internal global i32 0, align 4\n"
             << "@kith_process_name = internal global [260 x i8] zeroinitializer, align 1\n";
@@ -321,14 +369,20 @@ std::string LlvmEmitter::emit(const Program& program) {
     if (portableTarget())
         out << posixRuntime() << "\n";
     out << runtimeFunctions() << "\n";
+    out << byteConstant("@kith_timer_ms_suffix", std::string(" ms") + lineEnding())
+        << byteConstant("@kith_timer_s_suffix", std::string(" s") + lineEnding())
+        << byteConstant("@kith_timer_ns_suffix", std::string(" ns") + lineEnding()) << "\n";
     out << mathRuntime() << "\n";
     if (processModuleActive_) out << processRuntime() << "\n";
     if (drawModuleActive_) out << drawRuntime() << "\n";
-    out << (portableTarget() ? "define void @main() {\n" : "define void @kith_start() {\n")
+    out << (portableTarget() ? "define i32 @main(i32 %argc, ptr %argv) {\n"
+                             : "define void @kith_start() {\n")
         << "entry:\n"
-        << "  call void @kith_init_args()\n"
+        << (portableTarget() ? "  call void @kith_init_args(i32 %argc, ptr %argv)\n"
+                             : "  call void @kith_init_args()\n")
         << "  %exit.code.i64 = call i64 @kith_fn_main()\n"
-        << "  %exit.code = trunc i64 %exit.code.i64 to i32\n";
+        << "  %exit.code = trunc i64 %exit.code.i64 to i32\n"
+        << "  call void @kith_out_flush()\n";
     out << (portableTarget()
         ? "  call void @exit(i32 %exit.code)\n"
         : "  call void @ExitProcess(i32 %exit.code)\n");
@@ -377,15 +431,7 @@ std::string LlvmEmitter::addString(const std::string& text) {
     if (found != stringLabels_.end()) return found->second;
 
     const std::string label = "@kith_str_" + std::to_string(nextString_++);
-    std::ostringstream definition;
-    definition << label << " = private unnamed_addr constant ["
-               << (text.size() + 1) << " x i8] c\"";
-    for (const unsigned char byte : text) {
-        definition << "\\" << std::uppercase << std::hex << std::setw(2)
-                   << std::setfill('0') << static_cast<unsigned int>(byte);
-    }
-    definition << "\\00\", align 1\n";
-    stringDefinitions_.push_back(definition.str());
+    stringDefinitions_.push_back(byteConstant(label, text));
     stringLabels_.emplace(text, label);
     return label;
 }
@@ -481,7 +527,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
     std::ostringstream signature;
     const ValueType returnType = function.name == "main"
         ? ValueType::Integer : function.returnType;
-    signature << "define " << llvmType(returnType) << " "
+    signature << "define internal " << llvmType(returnType) << " "
               << functionSymbol(function.name) << "(";
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) signature << ", ";
@@ -489,7 +535,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
             ? function.parameterTypes[i] : ValueType::Integer;
         signature << llvmType(type) << " %arg" << i;
     }
-    signature << ") {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
+    signature << ") nounwind {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
     functions_ << signature.str();
 }
 
@@ -770,8 +816,8 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 });
             if (!interpolated && expression.stringParts.size() == 1)
                 return {stringPointer(expression.stringParts.front().text), ValueType::String};
-            if (interpolated) emitStringParts(expression);
-            return {"null", ValueType::String};
+            if (interpolated) return emitStringValue(expression);
+            return {stringPointer(""), ValueType::String};
         }
         case Expr::Kind::Name: {
             const auto found = currentFunction_->slots.find(expression.text);
@@ -796,6 +842,11 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 else
                     body_ << "  " << result << " = sub i64 0, " << operand.operand << "\n";
                 return {result, operand.type};
+            }
+            if (expression.text == "~") {
+                operand = castValue(operand, ValueType::Integer);
+                body_ << "  " << result << " = xor i64 " << operand.operand << ", -1\n";
+                return {result, ValueType::Integer};
             }
             if (expression.text == "!") {
                 const std::string condition = newValue();
@@ -981,6 +1032,17 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             else if (expression.text == "*") operation = "mul";
             else if (expression.text == "/") operation = "sdiv";
             else if (expression.text == "%") operation = "srem";
+            else if (expression.text == "&") operation = "and";
+            else if (expression.text == "|") operation = "or";
+            else if (expression.text == "^") operation = "xor";
+            else if (expression.text == "<<" || expression.text == ">>" ||
+                     expression.text == ">>>") {
+                operation = expression.text == "<<" ? "shl"
+                    : expression.text == ">>" ? "ashr" : "lshr";
+                const std::string count = newValue();
+                body_ << "  " << count << " = and i64 " << right.operand << ", 63\n";
+                right.operand = count;
+            }
             if (!operation) {
                 error_ = "LLVM backend: unsupported integer operator '" + expression.text + "'.";
                 return {"0", ValueType::Integer};
@@ -1328,7 +1390,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             }
             if (name == "output.line") {
                 if (!expression.arguments.empty()) emitOutput(*expression.arguments.front());
-                body_ << "  call void @kith_print(ptr " << stringPointer("\r\n") << ")\n";
+                body_ << "  call void @kith_print(ptr " << stringPointer(lineEnding()) << ")\n";
                 return {"0", ValueType::Integer};
             }
             if (name == "output.write") {
@@ -1337,7 +1399,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             }
             if (name == "output.error") {
                 if (!expression.arguments.empty()) emitOutputErr(*expression.arguments.front());
-                body_ << "  call void @kith_print_err(ptr " << stringPointer("\r\n") << ")\n";
+                body_ << "  call void @kith_print_err(ptr " << stringPointer(lineEnding()) << ")\n";
                 return {"0", ValueType::Integer};
             }
             if (name == "file.read") {
@@ -1695,6 +1757,16 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << ", ptr " << needle.operand << ")\n";
                 return {result, ValueType::Integer};
             }
+            if (name == "int") {
+                Value arg = emitExpression(*expression.arguments.front());
+                if (arg.type != ValueType::Float) return castValue(arg, ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @llvm.fptosi.sat.i64.f64(double "
+                      << arg.operand << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "float")
+                return castValue(emitExpression(*expression.arguments.front()), ValueType::Float);
             if (name == "math.pi" || name == "math.tau" || name == "math.e") {
                 const char* global = name == "math.pi" ? "@kith_math_pi"
                     : name == "math.tau" ? "@kith_math_tau" : "@kith_math_e";
@@ -1813,6 +1885,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     body_ << "  " << millis << " = fmul double " << duration.operand
                           << ", 0x408F400000000000\n"
                           << "  " << rounded << " = fptosi double " << millis << " to i32\n"
+                          << "  call void @kith_out_flush()\n"
                           << "  call void @Sleep(i32 " << rounded << ")\n";
                 } else {
                     duration = castValue(duration, ValueType::Integer);
@@ -1820,6 +1893,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     const std::string truncated = newValue();
                     body_ << "  " << millis << " = mul i64 " << duration.operand << ", 1000\n"
                           << "  " << truncated << " = trunc i64 " << millis << " to i32\n"
+                          << "  call void @kith_out_flush()\n"
                           << "  call void @Sleep(i32 " << truncated << ")\n";
                 }
                 return {"0", ValueType::Integer};
@@ -1965,7 +2039,9 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 Value code = castValue(emitExpression(*expression.arguments.front()), ValueType::Integer);
                 const std::string exitCode = newValue();
                 body_ << "  " << exitCode << " = trunc i64 " << code.operand << " to i32\n"
-                      << "  call void @ExitProcess(i32 " << exitCode << ")\n"
+                      << "  call void @kith_out_flush()\n"
+                      << "  call void " << (portableTarget() ? "@exit" : "@ExitProcess")
+                      << "(i32 " << exitCode << ")\n"
                       << "  unreachable\n";
                 terminated_ = true;
                 return {"0", ValueType::Integer};
@@ -2000,6 +2076,37 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
     }
     error_ = "LLVM backend: unknown AST expression kind.";
     return {"0", ValueType::Integer};
+}
+
+LlvmEmitter::Value LlvmEmitter::emitStringValue(const Expr& expression) {
+    std::string text;
+    const auto append = [&](const std::string& piece) {
+        if (text.empty()) { text = piece; return; }
+        const std::string joined = newValue();
+        body_ << "  " << joined << " = call ptr @kith_string_concat(ptr " << text
+              << ", ptr " << piece << ")\n";
+        text = joined;
+    };
+    for (const auto& part : expression.stringParts) {
+        if (!part.text.empty()) append(stringPointer(part.text));
+        if (!part.expression) continue;
+        Value value = emitExpression(*part.expression);
+        if (value.type == ValueType::String) {
+            append(value.operand);
+            continue;
+        }
+        const std::string converted = newValue();
+        if (value.type == ValueType::Float) {
+            body_ << "  " << converted << " = call ptr @kith_string_from_f64(double "
+                  << value.operand << ")\n";
+        } else {
+            value = castValue(value, ValueType::Integer);
+            body_ << "  " << converted << " = call ptr @kith_string_from_int(i64 "
+                  << value.operand << ")\n";
+        }
+        append(converted);
+    }
+    return {text.empty() ? stringPointer("") : text, ValueType::String};
 }
 
 void LlvmEmitter::emitStringParts(const Expr& expression) {
@@ -2155,7 +2262,6 @@ void LlvmEmitter::emitValuePrint(const Value& value) {
 
 std::string LlvmEmitter::processRuntime() const {
     return R"LLVM(
-; Map a Kith handle index to a native process handle.
 define internal ptr @kith_process_handle(i64 %index) {
 entry:
   %too.small = icmp ult i64 %index, 1
@@ -2172,11 +2278,8 @@ fail:
   ret ptr null
 }
 
-; Record a native handle and return its 1-based index, or 0 when full.
 define internal i64 @kith_process_store(ptr %handle) {
 entry:
-  ; The bitness scratch slot is allocated in the entry block so the function
-  ; needs no dynamic stack adjustment.
   %bits = alloca i32, align 4
   store i32 0, ptr %bits, align 4
   %missing = icmp eq ptr %handle, null
@@ -2210,7 +2313,6 @@ fail:
   ret i64 0
 }
 
-; Bitness of the target behind a handle: 1 when 32-bit, 0 when 64-bit.
 define internal i64 @kith_process_target_is_32(i64 %index) {
 entry:
   %too.small = icmp ult i64 %index, 1
@@ -2264,7 +2366,6 @@ fail:
 define internal i64 @kith_process_open_by_id(i64 %id) {
 entry:
   %truncated = trunc i64 %id to i32
-  ; PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | VM_READ | VM_WRITE
   %handle = call ptr @OpenProcess(i32 1081, i32 0, i32 %truncated)
   %index = call i64 @kith_process_store(ptr %handle)
   ret i64 %index
@@ -3044,7 +3145,6 @@ init:
   %pitch = shl i32 %w, 2
   store i32 %pitch, ptr @kith_draw_pitch, align 4
   store i32 80, ptr @kith_draw_wndclass, align 4
-  ; CS_HREDRAW | CS_VREDRAW
   store i32 3, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 4), align 4
   store ptr @kith_draw_wndproc, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 8), align 8
   %inst = call ptr @GetModuleHandleA(ptr null)
@@ -3055,12 +3155,9 @@ init:
   br i1 %atom_ok, label %create, label %class_check
 class_check:
   %cls_err = call i32 @GetLastError()
-  ; ERROR_CLASS_ALREADY_EXISTS = 1410
   %reuse = icmp eq i32 %cls_err, 1410
   br i1 %reuse, label %create, label %fail
 create:
-  ; WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW = 0x00080088
-  ; WS_POPUP = 0x80000000
   %hwnd = call ptr @CreateWindowExA(i32 524424, ptr @kith_draw_class_name, ptr @kith_draw_class_name, i32 -2147483648, i32 0, i32 0, i32 %w, i32 %h, ptr null, ptr null, ptr %inst, ptr null)
   %missing = icmp eq ptr %hwnd, null
   br i1 %missing, label %fail, label %window
@@ -3377,13 +3474,106 @@ entry:
 
 std::string LlvmEmitter::runtimeFunctions() const {
     return R"LLVM(
-define internal void @kith_print(ptr %text) {
+@kith_out_buffer = internal global [65536 x i8] zeroinitializer, align 16
+@kith_out_used = internal global i64 0, align 8
+@kith_out_mode = internal global i32 -1, align 4
+
+define internal void @kith_out_write(ptr %data, i64 %length) {
 entry:
   %written = alloca i32, align 4
   %handle = call ptr @GetStdHandle(i32 -11)
-  %length = call i32 @lstrlenA(ptr %text)
+  br label %loop
+loop:
+  %done = phi i64 [ 0, %entry ], [ %next, %advance ]
+  %left = sub i64 %length, %done
+  %more = icmp sgt i64 %left, 0
+  br i1 %more, label %write, label %exit
+write:
+  %chunk.ptr = getelementptr inbounds i8, ptr %data, i64 %done
+  %chunk = trunc i64 %left to i32
   store i32 0, ptr %written, align 4
-  %ignored = call i32 @WriteFile(ptr %handle, ptr %text, i32 %length, ptr %written, ptr null)
+  %ok = call i32 @WriteFile(ptr %handle, ptr %chunk.ptr, i32 %chunk, ptr %written, ptr null)
+  %count.narrow = load i32, ptr %written, align 4
+  %count = zext i32 %count.narrow to i64
+  %failed = icmp eq i32 %ok, 0
+  %stalled = icmp eq i64 %count, 0
+  %stop = or i1 %failed, %stalled
+  br i1 %stop, label %exit, label %advance
+advance:
+  %next = add i64 %done, %count
+  br label %loop
+exit:
+  ret void
+}
+
+define internal void @kith_out_flush() {
+entry:
+  %used = load i64, ptr @kith_out_used, align 8
+  %empty = icmp eq i64 %used, 0
+  br i1 %empty, label %done, label %write
+write:
+  store i64 0, ptr @kith_out_used, align 8
+  call void @kith_out_write(ptr @kith_out_buffer, i64 %used)
+  br label %done
+done:
+  ret void
+}
+
+define internal i32 @kith_out_line_buffered() {
+entry:
+  %console.mode = alloca i32, align 4
+  %mode = load i32, ptr @kith_out_mode, align 4
+  %known = icmp sge i32 %mode, 0
+  br i1 %known, label %done, label %probe
+probe:
+  %handle = call ptr @GetStdHandle(i32 -11)
+  %console = call i32 @GetConsoleMode(ptr %handle, ptr %console.mode)
+  %is.console = icmp ne i32 %console, 0
+  %probed = zext i1 %is.console to i32
+  store i32 %probed, ptr @kith_out_mode, align 4
+  br label %done
+done:
+  %result = phi i32 [ %mode, %entry ], [ %probed, %probe ]
+  ret i32 %result
+}
+
+define internal void @kith_print(ptr %text) {
+entry:
+  %length.narrow = call i32 @lstrlenA(ptr %text)
+  %length = zext i32 %length.narrow to i64
+  %used = load i64, ptr @kith_out_used, align 8
+  %room = sub i64 65536, %used
+  %fits = icmp ule i64 %length, %room
+  br i1 %fits, label %append, label %overflow
+overflow:
+  call void @kith_out_flush()
+  %small = icmp ule i64 %length, 65536
+  br i1 %small, label %append, label %direct
+direct:
+  call void @kith_out_write(ptr %text, i64 %length)
+  ret void
+append:
+  %base = load i64, ptr @kith_out_used, align 8
+  %dest = getelementptr inbounds [65536 x i8], ptr @kith_out_buffer, i64 0, i64 %base
+  call void @llvm.memcpy.p0.p0.i64(ptr %dest, ptr %text, i64 %length, i1 false)
+  %grown = add i64 %base, %length
+  store i64 %grown, ptr @kith_out_used, align 8
+  %has.text = icmp ne i64 %length, 0
+  br i1 %has.text, label %check.end, label %finish
+check.end:
+  %last.index = sub i64 %length, 1
+  %last.ptr = getelementptr inbounds i8, ptr %text, i64 %last.index
+  %last = load i8, ptr %last.ptr, align 1
+  %newline = icmp eq i8 %last, 10
+  br i1 %newline, label %check.mode, label %finish
+check.mode:
+  %line = call i32 @kith_out_line_buffered()
+  %interactive = icmp ne i32 %line, 0
+  br i1 %interactive, label %flush, label %finish
+flush:
+  call void @kith_out_flush()
+  br label %finish
+finish:
   ret void
 }
 
@@ -3437,6 +3627,7 @@ done:
 define internal void @kith_print_err(ptr %text) {
 entry:
   %written = alloca i32, align 4
+  call void @kith_out_flush()
   %handle = call ptr @GetStdHandle(i32 -12)
   %length = call i32 @lstrlenA(ptr %text)
   store i32 0, ptr %written, align 4
@@ -3738,6 +3929,7 @@ entry:
   %si = alloca [104 x i8], align 8
   %pi = alloca [24 x i8], align 8
   %code.slot = alloca i32, align 4
+  call void @kith_out_flush()
   %len32 = call i32 @lstrlenA(ptr %command)
   %len = zext i32 %len32 to i64
   %size = add i64 %len, 1
@@ -3887,11 +4079,10 @@ define internal ptr @kith_input_line() {
 entry:
   %byte.buf = alloca i8, align 1
   %read.n = alloca i32, align 4
+  call void @kith_out_flush()
   %handle = call ptr @GetStdHandle(i32 -10)
   %bad = icmp eq ptr %handle, inttoptr (i64 -1 to ptr)
-  %isnull = icmp eq ptr %handle, null
-  %fail.early = or i1 %bad, %isnull
-  br i1 %fail.early, label %fail, label %alloc
+  br i1 %bad, label %fail, label %alloc
 alloc:
   %heap = call ptr @GetProcessHeap()
   %buffer = call ptr @HeapAlloc(ptr %heap, i32 0, i64 4096)
@@ -6695,19 +6886,11 @@ zero:
 @kith_decimal = private unnamed_addr constant [2 x i8] c"\2E\00", align 1
 @kith_zero = private unnamed_addr constant [2 x i8] c"0\00", align 1
 @kith_timer_prefix = private unnamed_addr constant [11 x i8] c"Laufzeit: \00", align 1
-@kith_timer_ms_suffix = private unnamed_addr constant [6 x i8] c" ms\0D\0A\00", align 1
-@kith_timer_s_suffix = private unnamed_addr constant [5 x i8] c" s\0D\0A\00", align 1
-@kith_timer_ns_suffix = private unnamed_addr constant [6 x i8] c" ns\0D\0A\00", align 1
 )LLVM";
 }
 
-// On non-Windows hosts the shared runtime below is still emitted verbatim, so
-// every Windows primitive it calls is implemented here on top of libc. The
-// signatures and semantics (0/false on failure, -1 handles, Win32 string
-// layout) match what the runtime expects, which keeps one runtime body.
 std::string LlvmEmitter::posixRuntime() const {
     return R"LLVM(
-; --- POSIX shims for the shared runtime --------------------------------
 @kith_shim_dir = internal global ptr null, align 8
 @kith_shim_ent = internal global ptr null, align 8
 )LLVM" R"LLVM(
@@ -6800,9 +6983,20 @@ entry:
   %want = zext i32 %length to i64
   %got = call i64 @write(i32 %fd, ptr %buffer, i64 %want)
   %ok = icmp sge i64 %got, 0
-  %store = select i1 %ok, i32 1, i32 0
-  store i32 %store, ptr %written, align 4
-  ret i32 %store
+  %count = trunc i64 %got to i32
+  %stored = select i1 %ok, i32 %count, i32 0
+  store i32 %stored, ptr %written, align 4
+  %result = select i1 %ok, i32 1, i32 0
+  ret i32 %result
+}
+
+declare i32 @isatty(i32)
+
+define internal i32 @GetConsoleMode(ptr %handle, ptr %mode) {
+entry:
+  %fd = ptrtoint ptr %handle to i32
+  %terminal = call i32 @isatty(i32 %fd)
+  ret i32 %terminal
 }
 
 define internal i32 @ReadFile(ptr %handle, ptr %buffer, i32 %length, ptr %read.n, ptr %overlapped) {
@@ -7222,10 +7416,7 @@ entry:
   ret i8 %result
 }
 
-; --- directory listing -------------------------------------------------
 )LLVM" R"LLVM(
-; The runtime walks @kith_find_data with the Win32 layout: name at offset 44.
-; These entry points fill that buffer from a cached DIR stream.
 
 define internal ptr @FindFirstFileA(ptr %pattern, ptr %data) {
 entry:
@@ -7319,51 +7510,7 @@ no:
   ret i32 0
 }
 
-; --- command line ------------------------------------------------------
 )LLVM" R"LLVM(
-; /proc/self/cmdline is NUL separated; the runtime wants one space-separated
-; string, so it is rewritten in place.
-@kith_shim_cmdline = internal global [65536 x i8] zeroinitializer, align 1
-
-define internal ptr @GetCommandLineA() {
-entry:
-  %buffer = getelementptr inbounds [65536 x i8], ptr @kith_shim_cmdline, i64 0, i64 0
-  %fd = call i32 @open(ptr @kith_shim_proc_cmdline, i32 0, i32 0)
-  %bad = icmp slt i32 %fd, 0
-  br i1 %bad, label %blank, label %read
-read:
-  %got = call i64 @read(i32 %fd, ptr %buffer, i64 65535)
-  %ignored = call i32 @close(i32 %fd)
-  %negative = icmp slt i64 %got, 0
-  %count = select i1 %negative, i64 0, i64 %got
-  br label %fix
-fix:
-  %i = phi i64 [ 0, %read ], [ %next, %step ]
-  %done = icmp uge i64 %i, %count
-  br i1 %done, label %terminate, label %inspect
-inspect:
-  %slot = getelementptr inbounds [65536 x i8], ptr @kith_shim_cmdline, i64 0, i64 %i
-  %ch = load i8, ptr %slot, align 1
-  %is.nul = icmp eq i8 %ch, 0
-  %replacement = select i1 %is.nul, i8 32, i8 %ch
-  store i8 %replacement, ptr %slot, align 1
-  br label %step
-step:
-  %next = add i64 %i, 1
-  br label %fix
-terminate:
-  %last = getelementptr inbounds [65536 x i8], ptr @kith_shim_cmdline, i64 0, i64 %count
-  store i8 0, ptr %last, align 1
-  ret ptr %buffer
-blank:
-  ret ptr %buffer
-}
-
-@kith_shim_proc_cmdline = private unnamed_addr constant [19 x i8] c"/proc/self/cmdline\00", align 1
-
-; --- memory protection ------------------------------------------------
-)LLVM" R"LLVM(
-; mprotect with the page base; Kith treats this as best effort.
 define internal i32 @VirtualProtect(ptr %address, i64 %bytes, i32 %newProtect, ptr %oldProtect) {
 entry:
   %addr = ptrtoint ptr %address to i64
@@ -7379,7 +7526,6 @@ entry:
 
 declare i32 @mprotect(ptr, i64, i32)
 )LLVM" R"LLVM(
-; --- child processes --------------------------------------------------
 define internal i32 @CreateProcessA(ptr %app, ptr %command, ptr %pa, ptr %ta, i32 %inherit, i32 %flags, ptr %env, ptr %dir, ptr %startup, ptr %info) {
 entry:
   %pid = call i32 @kith_shim_spawn(ptr %command)
@@ -7415,7 +7561,6 @@ entry:
   ret i32 1
 }
 
-; Spawn through the shell so the command string keeps its Windows-style shape.
 define internal i32 @kith_shim_spawn(ptr %command) {
 entry:
   %pid = call i32 @fork()
@@ -7441,9 +7586,6 @@ parent:
 @kith_shim_c = private unnamed_addr constant [3 x i8] c"-c\00", align 1
 )LLVM" R"LLVM(
 
-; --- sockets ----------------------------------------------------------
-; POSIX socket FDs are small ints; they travel inside pointer-sized handles,
-; and the small libc wrappers below keep the runtime's Win32 call shape.
 define internal ptr @socket(i32 %domain, i32 %type, i32 %protocol) {
 entry:
   %fd = call i32 @kith_shim_socket(i32 %domain, i32 %type, i32 %protocol)
@@ -7517,11 +7659,55 @@ entry:
   ret i32 0
 }
 
-declare i32 @kith_shim_socket(i32, i32, i32)
-declare i32 @kith_shim_connect(i32, ptr, i32)
-declare i32 @kith_shim_bind(i32, ptr, i32)
-declare i32 @kith_shim_listen(i32, i32)
-declare i32 @kith_shim_accept(i32, ptr, ptr)
+declare i64 @syscall(i64, ...)
+
+define internal i32 @kith_shim_socket(i32 %domain, i32 %type, i32 %protocol) {
+entry:
+  %d = sext i32 %domain to i64
+  %t = sext i32 %type to i64
+  %p = sext i32 %protocol to i64
+  %r = call i64 (i64, ...) @syscall(i64 41, i64 %d, i64 %t, i64 %p)
+  %n = trunc i64 %r to i32
+  ret i32 %n
+}
+
+define internal i32 @kith_shim_connect(i32 %fd, ptr %address, i32 %length) {
+entry:
+  %f = sext i32 %fd to i64
+  %l = zext i32 %length to i64
+  %r = call i64 (i64, ...) @syscall(i64 42, i64 %f, ptr %address, i64 %l)
+  %n = trunc i64 %r to i32
+  ret i32 %n
+}
+
+define internal i32 @kith_shim_accept(i32 %fd, ptr %address, ptr %length) {
+entry:
+  %f = sext i32 %fd to i64
+  %r = call i64 (i64, ...) @syscall(i64 43, i64 %f, ptr %address, ptr %length)
+  %n = trunc i64 %r to i32
+  ret i32 %n
+}
+
+define internal i32 @kith_shim_bind(i32 %fd, ptr %address, i32 %length) {
+entry:
+  %one = alloca i32, align 4
+  store i32 1, ptr %one, align 4
+  %f = sext i32 %fd to i64
+  %l = zext i32 %length to i64
+  %reuse = call i64 (i64, ...) @syscall(i64 54, i64 %f, i64 1, i64 2, ptr %one, i64 4)
+  %r = call i64 (i64, ...) @syscall(i64 49, i64 %f, ptr %address, i64 %l)
+  %n = trunc i64 %r to i32
+  ret i32 %n
+}
+
+define internal i32 @kith_shim_listen(i32 %fd, i32 %backlog) {
+entry:
+  %f = sext i32 %fd to i64
+  %b = sext i32 %backlog to i64
+  %r = call i64 (i64, ...) @syscall(i64 50, i64 %f, i64 %b)
+  %n = trunc i64 %r to i32
+  ret i32 %n
+}
 )LLVM";
 }
 

@@ -38,6 +38,8 @@ void mergeProgram(Program& into, Program& from) {
         into.structs.push_back(std::move(definition));
     for (auto& function : from.functions)
         into.functions.push_back(std::move(function));
+    for (auto& constant : from.constants)
+        into.constants.push_back(std::move(constant));
     for (const auto& [name, enabled] : from.modules)
         if (enabled) into.modules[name] = true;
 }

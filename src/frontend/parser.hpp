@@ -3,6 +3,7 @@
 #include "ast.hpp"
 #include "lexer.hpp"
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace kith {
@@ -25,6 +26,10 @@ private:
     StructDef parseStruct();
     std::vector<StmtPtr> parseBlock();
     StmtPtr parseStatement();
+    StmtPtr parseSimpleStatement();
+    bool containsCall(const Expr& expression) const;
+    bool isConstantValue(const Expr& expression) const;
+    void collectAssignedNames(const Stmt& statement, std::unordered_set<std::string>& names) const;
     bool looksLikeTargetAssign() const;
     StmtPtr parseIf();
     StmtPtr parseWhile();
@@ -32,6 +37,7 @@ private:
     StmtPtr parseForIn(const Token& item);
     StmtPtr parseForClause();
     StmtPtr parseRepeat();
+    StmtPtr parseMatch();
     ExprPtr makeName(const std::string& name, SourcePos pos) const;
     ExprPtr makeInteger(std::int64_t value, SourcePos pos) const;
     ExprPtr makeBinary(std::string op, ExprPtr left, ExprPtr right, SourcePos pos) const;
@@ -49,5 +55,6 @@ private:
     std::vector<Token> tokens_;
     std::size_t current_ = 0;
     int nextSynthetic_ = 0;
+    std::unordered_set<std::string> topLevelVariables_;
 };
 }
