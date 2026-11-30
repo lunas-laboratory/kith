@@ -25,6 +25,11 @@ jobs:
       - name: Run tests (masm backend)
         shell: pwsh
         run: .\tests\smoke.ps1
+      - name: Install LLVM
+        shell: pwsh
+        run: |
+          choco install llvm --no-progress -y
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Run tests (llvm backend)
         shell: pwsh
         run: .\tests\smoke.ps1 -Backend llvm
