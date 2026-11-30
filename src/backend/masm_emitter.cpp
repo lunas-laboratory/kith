@@ -165,6 +165,11 @@ std::string MasmEmitter::emit(const Program& program) {
     result << "\n.data\n";
     result << "kith_net_table dq 64 dup(0)\n";
     result << data_.str();
+    for (const auto& function : program.functions) {
+        if (!function.topLevel) continue;
+        for (std::size_t i = 0; i < function.slotGlobal.size(); ++i)
+            if (function.slotGlobal[i]) result << "kith_global_" << function.slotNames[i] << " dq 0\n";
+    }
     if (processModuleActive_)
         result << "\nkith_process_table dq 64 dup(0)\n"
                << "kith_process_wide dq 64 dup(0)\n"
@@ -1269,6 +1274,7 @@ kith_memcmp ENDP
 }
 
 void MasmEmitter::emitFunction(const Function& function) {
+    currentFunction_ = &function;
     pickRegs(function);
     const int frame = frameSize(function);
     code_ << functionLabel(function.name) << " PROC\n"
@@ -1382,7 +1388,7 @@ void MasmEmitter::emitStatement(const Function& function, const Stmt& statement)
                         selfRight = statement.expression->right.get();
                     } else if (!home && statement.expression->text != "*" &&
                         (rightConst || rightHome)) {
-                        selfMem = "qword ptr [rbp-" + std::to_string((selfSlot->second + 1) * 8) + "]";
+                        selfMem = slotMemory(selfSlot->second);
                         selfOp = statement.expression->text.c_str();
                         selfHome = selfMem.c_str();
                         selfRight = statement.expression->right.get();
@@ -1416,8 +1422,7 @@ void MasmEmitter::emitStatement(const Function& function, const Stmt& statement)
                     if (home) {
                         code_ << "    neg " << home << "\n";
                     } else {
-                        code_ << "    neg qword ptr [rbp-"
-                              << ((selfSlot->second + 1) * 8) << "]\n";
+                        code_ << "    neg " << slotMemory(selfSlot->second) << "\n";
                     }
                     break;
                 }
@@ -1428,7 +1433,7 @@ void MasmEmitter::emitStatement(const Function& function, const Stmt& statement)
                 function.slotTypes[static_cast<std::size_t>(slot)] == ValueType::Float) {
                 if (statement.expression->type != ValueType::Float)
                     code_ << "    cvtsi2sd xmm0, rax\n";
-                code_ << "    movsd qword ptr [rbp-" << ((slot + 1) * 8) << "], xmm0\n";
+                code_ << "    movsd " << slotMemory(slot) << ", xmm0\n";
             } else {
                 storeSlot(slot);
             }
@@ -1589,7 +1594,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 const auto slot = static_cast<std::size_t>(found->second);
                 if (slot < function.slotTypes.size() &&
                     function.slotTypes[slot] == ValueType::Float)
-                    code_ << "    movsd xmm0, qword ptr [rbp-" << ((found->second + 1) * 8) << "]\n";
+                    code_ << "    movsd xmm0, " << slotMemory(found->second) << "\n";
                 else
                     loadSlot(found->second);
             } else code_ << "    xor eax, eax\n";
@@ -3098,6 +3103,8 @@ void MasmEmitter::pickRegs(const Function& function) {
         for (const auto& entry : counts) {
             const int slot = entry.first;
             if (slotRegs_.count(slot)) continue;
+            if (static_cast<std::size_t>(slot) < function.slotGlobal.size() &&
+                function.slotGlobal[static_cast<std::size_t>(slot)]) continue;
             if (slot < 0 || static_cast<std::size_t>(slot) >= function.slotTypes.size()) continue;
             if (function.slotTypes[static_cast<std::size_t>(slot)] == ValueType::Float) continue;
             if (entry.second > bestCount || (entry.second == bestCount && slot < best)) {
@@ -3187,16 +3194,24 @@ bool MasmEmitter::alwaysReturns(const std::vector<StmtPtr>& statements) const {
     return alwaysReturns(*statements.back());
 }
 
+std::string MasmEmitter::slotMemory(int slot) const {
+    const auto index = static_cast<std::size_t>(slot);
+    if (currentFunction_ && index < currentFunction_->slotGlobal.size() &&
+        currentFunction_->slotGlobal[index])
+        return "qword ptr [kith_global_" + currentFunction_->slotNames[index] + "]";
+    return "qword ptr [rbp-" + std::to_string((slot + 1) * 8) + "]";
+}
+
 void MasmEmitter::storeSlot(int slot) {
     const char* reg = slotReg(slot);
     if (reg) code_ << "    mov " << reg << ", rax\n";
-    else code_ << "    mov qword ptr [rbp-" << ((slot + 1) * 8) << "], rax\n";
+    else code_ << "    mov " << slotMemory(slot) << ", rax\n";
 }
 
 void MasmEmitter::loadSlot(int slot) {
     const char* reg = slotReg(slot);
     if (reg) code_ << "    mov rax, " << reg << "\n";
-    else code_ << "    mov rax, qword ptr [rbp-" << ((slot + 1) * 8) << "]\n";
+    else code_ << "    mov rax, " << slotMemory(slot) << "\n";
 }
 
 int MasmEmitter::tempCount(const Function& function) const {

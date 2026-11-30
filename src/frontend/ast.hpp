@@ -86,6 +86,11 @@ struct Stmt {
     std::vector<StmtPtr> body;
 };
 
+struct GlobalDecl {
+    std::string name;
+    SourcePos pos;
+};
+
 struct Function {
     Function() = default;
     Function(const Function&) = delete;
@@ -104,6 +109,9 @@ struct Function {
     std::vector<ValueType> slotTypes;
     std::vector<ValueType> slotElementTypes;
     std::vector<std::string> slotStructNames;
+    std::vector<bool> slotGlobal;
+    std::vector<GlobalDecl> globalDecls;
+    bool topLevel = false;
 };
 
 struct Constant {

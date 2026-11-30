@@ -67,6 +67,8 @@ Invoke-KithCase "bitwise"  -Expected @("and: 10", "or: 171", "xor: 85", "not: -1
                                        "mask: -4294967296", "fnv: 1748694682")
 Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "int: 3 -3",
                                        "float: 3.500000000", "saturate: 9223372036854775807")
+Invoke-KithCase "globals"  -Expected @("visits: 2", "hello, ada and 2 more", "origin.x: 6 scale: 5.000000000",
+                                       "calls: 5", "shadow: 100 total: 7", "numbers: 2 4 6")
 Invoke-KithCase "net"      -Expected @("sent: 62", "status: 1", "length: 1", "body: 1")
 Invoke-KithCase "match"    -Expected @("d0: zero", "d2: small", "d50: medium", "d100: large",
                                        "before stop: 2")

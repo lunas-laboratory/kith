@@ -56,6 +56,8 @@ run_case bitwise "and: 10" "or: 171" "xor: 85" "not: -171" "shl: 2720" "sar: -11
     "shr: 15" "wrap: 1" "prec: 1" "mask: -4294967296" "fnv: 1748694682"
 run_case compound "total: 5" "element: 43" "steps: 12" "int: 3 -3" "float: 3.500000000" \
     "saturate: 9223372036854775807"
+run_case globals "visits: 2" "hello, ada and 2 more" "origin.x: 6 scale: 5.000000000" "calls: 5" \
+    "shadow: 100 total: 7" "numbers: 2 4 6"
 run_case net "sent: 62" "status: 1" "length: 1" "body: 1"
 run_case match "d0: zero" "d2: small" "d50: medium" "d100: large" "before stop: 2"
 run_case literals "mb: 3145728" "name: kith" "neg: -2.500000000" "sep: 1000000" "bin: 15" \
@@ -109,6 +111,10 @@ check_diagnostic K205 'func main() {\n    output.line(missing_value)\n}\n'
 check_diagnostic K251 'x = 1.5 & 1\n'
 check_diagnostic K119 'func f() {\n    return 0\n}\nn = [1]\nn[f()] += 1\n'
 check_diagnostic K253 'fixed A = 1 / 0\nx = A\n'
+check_diagnostic K258 'func add() {\n    count += 1\n}\ncount = 0\nadd()\n'
+check_diagnostic K259 'func show() {\n    output.line(count)\n}\nshow()\ncount = 0\n'
+check_diagnostic K257 'func f() {\n    global nope\n}\nx = 1\nf()\n'
+check_diagnostic K124 'count = 1\nglobal count\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'
 
 if [ "$failures" -ne 0 ]; then
