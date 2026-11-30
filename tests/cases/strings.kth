@@ -11,3 +11,7 @@ clean = string.trim("  padded  ")
 output.line("clean: [{clean}]")
 up = string.upper("kith")
 output.line("up: {up}")
+
+count = 3
+label = "items: {count}, ratio: {count / 2.0}, tag: {string.slice(text, 0, 5)}"
+output.line("label: {label} ({label.length})")

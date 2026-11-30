@@ -1,0 +1,13 @@
+struct Body {
+    x
+    y
+    vx
+    vy
+}
+b = Body(0.0, 0.0, 1.0, 0.5)
+repeat 200000000 {
+    b.x = b.x + b.vx * 0.001
+    b.y = b.y + b.vy * 0.001
+    b.vy = b.vy - 0.0000001
+}
+output.line("pos: {b.x} {b.y}")

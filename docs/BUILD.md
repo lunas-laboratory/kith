@@ -30,6 +30,18 @@ Uses `clang++` if present, else `g++`. Override with `CXX=...`.
 ./tests/run.sh                         # Linux
 ```
 
+## Benchmarks
+
+```bash
+./bench/run.sh            # every benchmark
+./bench/run.sh fib print  # a selection
+```
+
+Each `bench/<name>.kth` has a `bench/<name>.c` twin. The script builds both
+(clang and gcc at `-O2`, when installed), refuses to time a pair whose
+output differs, and prints the best of three wall-clock runs. Kith builds
+use the default `-O2`; compare like with like.
+
 ## Checking the portable runtime from Windows
 
 `KITH_TARGET=posix` makes the compiler emit the Linux runtime and triple

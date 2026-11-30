@@ -31,8 +31,31 @@ Token Lexer::make(TokenKind kind, std::string text, SourcePos pos) {
     return Token{kind, std::move(text), std::move(pos), 0};
 }
 
+Token Lexer::operatorOrCompound(TokenKind kind, std::string text, SourcePos pos) {
+    if (match('=')) return make(TokenKind::CompoundAssign, std::move(text), std::move(pos));
+    return make(kind, std::move(text), std::move(pos));
+}
+
 void Lexer::skipComment() {
     while (peek() != '\0' && peek() != '\n') advance();
+}
+
+void Lexer::skipBlockComment() {
+    const SourcePos pos{file_, baseLine_ + line_ - 1,
+        line_ == 1 ? baseColumn_ + column_ - 1 : column_};
+    advance(); advance();
+    int depth = 1;
+    while (peek() != '\0') {
+        if (peek() == '/' && peek(1) == '*') { advance(); advance(); ++depth; continue; }
+        if (peek() == '*' && peek(1) == '/') {
+            advance(); advance();
+            if (--depth == 0) return;
+            continue;
+        }
+        advance();
+    }
+    diagnostics_.error(pos, "K012", "Unterminated block comment.",
+                       "Close the comment with */.");
 }
 
 Token Lexer::identifier() {
@@ -51,6 +74,7 @@ Token Lexer::identifier() {
     if (word == "while") return make(TokenKind::While, word, pos);
     if (word == "for") return make(TokenKind::For, word, pos);
     if (word == "repeat") return make(TokenKind::Repeat, word, pos);
+    if (word == "match") return make(TokenKind::Match, word, pos);
     if (word == "break") return make(TokenKind::Break, word, pos);
     if (word == "continue") return make(TokenKind::Continue, word, pos);
     if (word == "return") return make(TokenKind::Return, word, pos);
@@ -59,35 +83,74 @@ Token Lexer::identifier() {
     return make(TokenKind::Identifier, word, pos);
 }
 
+std::string Lexer::digits(bool (*isDigit)(char)) {
+    std::string clean;
+    while (true) {
+        if (isDigit(peek())) {
+            clean.push_back(advance());
+        } else if (peek() == '_' && !clean.empty() && isDigit(peek(1))) {
+            advance();
+        } else {
+            break;
+        }
+    }
+    return clean;
+}
+
+namespace {
+bool isDecimalDigit(char c) { return c >= '0' && c <= '9'; }
+bool isHexDigit(char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }
+bool isBinaryDigit(char c) { return c == '0' || c == '1'; }
+}
+
 Token Lexer::number() {
     const std::size_t start = current_;
     const SourcePos pos{file_, baseLine_ + line_ - 1,
         line_ == 1 ? baseColumn_ + column_ - 1 : column_};
-    if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
+
+    const char radixMark = peek() == '0' ? static_cast<char>(std::tolower(
+        static_cast<unsigned char>(peek(1)))) : '\0';
+    if (radixMark == 'x' || radixMark == 'b') {
         advance(); advance();
-        const std::size_t digitsStart = current_;
-        while (std::isxdigit(static_cast<unsigned char>(peek()))) advance();
-        const std::string raw = source_.substr(start, current_ - start);
-        Token token = make(TokenKind::Integer, raw, pos);
-        if (current_ == digitsStart) {
-            diagnostics_.error(pos, "K007", "Hexadecimal literal requires at least one digit.",
-                               "Write a value such as 0x100 or 0xFF.");
+        const bool hex = radixMark == 'x';
+        const std::string clean = digits(hex ? isHexDigit : isBinaryDigit);
+        Token token = make(TokenKind::Integer, source_.substr(start, current_ - start), pos);
+        if (clean.empty()) {
+            diagnostics_.error(pos, "K007", hex
+                ? "Hexadecimal literal requires at least one digit."
+                : "Binary literal requires at least one digit.",
+                hex ? "Write a value such as 0x100 or 0xFF." : "Write a value such as 0b1010.");
+        } else if (std::isalnum(static_cast<unsigned char>(peek()))) {
+            diagnostics_.error(pos, "K007", std::string("Invalid digit '") + peek() +
+                (hex ? "' in hexadecimal literal." : "' in binary literal."),
+                hex ? "Hexadecimal digits are 0-9 and A-F." : "Binary digits are 0 and 1.");
+            while (std::isalnum(static_cast<unsigned char>(peek()))) advance();
         } else {
             try {
-                token.integer = std::stoll(source_.substr(digitsStart, current_ - digitsStart), nullptr, 16);
+                token.integer = static_cast<std::int64_t>(std::stoull(clean, nullptr, hex ? 16 : 2));
             } catch (...) {
-                diagnostics_.error(pos, "K002", "Numeric literal is outside the supported range.",
-                                   "Use a representable 64-bit integer or finite decimal value.");
+                diagnostics_.error(pos, "K002", "Numeric literal does not fit in 64 bits.",
+                                   "Use at most 16 hexadecimal or 64 binary digits.");
             }
         }
         return token;
     }
-    while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+
+    std::string clean = digits(isDecimalDigit);
     bool isFloat = false;
-    if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek(1)))) {
+    if (peek() == '.' && isDecimalDigit(peek(1))) {
         isFloat = true;
-        advance();
-        while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        clean.push_back(advance());
+        clean += digits(isDecimalDigit);
+    }
+    const char exponentSign = peek(1);
+    if ((peek() == 'e' || peek() == 'E') &&
+        (isDecimalDigit(exponentSign) ||
+         ((exponentSign == '+' || exponentSign == '-') && isDecimalDigit(peek(2))))) {
+        isFloat = true;
+        clean.push_back(advance());
+        if (peek() == '+' || peek() == '-') clean.push_back(advance());
+        clean += digits(isDecimalDigit);
     }
     if (peek() == '_') {
         if (source_.compare(current_, 3, "_ms") == 0 ||
@@ -97,13 +160,11 @@ Token Lexer::number() {
             advance(); advance();
         }
     }
-    const std::string raw = source_.substr(start, current_ - start);
-    const std::size_t suffixAt = raw.find('_');
-    const std::string numericRaw = raw.substr(0, suffixAt);
-    Token token = make(isFloat ? TokenKind::Float : TokenKind::Integer, raw, pos);
+    Token token = make(isFloat ? TokenKind::Float : TokenKind::Integer,
+                       source_.substr(start, current_ - start), pos);
     try {
-        if (isFloat) token.floating = std::stod(numericRaw);
-        else token.integer = std::stoll(numericRaw);
+        if (isFloat) token.floating = std::stod(clean);
+        else token.integer = std::stoll(clean);
     } catch (...) {
         diagnostics_.error(pos, "K002", "Numeric literal is outside the supported range.",
                            "Use a representable 64-bit integer or finite decimal value.");
@@ -111,11 +172,36 @@ Token Lexer::number() {
     return token;
 }
 
+bool Lexer::decodeEscape(const std::string& raw, std::size_t& at, std::string& out) {
+    if (at + 1 >= raw.size() || raw[at] != '\\') return false;
+    const char escaped = raw[at + 1];
+    char byte = 0;
+    switch (escaped) {
+        case 'n': byte = '\n'; break;
+        case 'r': byte = '\r'; break;
+        case 't': byte = '\t'; break;
+        case '"': case '\\': case '{': case '}': byte = escaped; break;
+        case 'x': {
+            if (at + 3 >= raw.size() || !std::isxdigit(static_cast<unsigned char>(raw[at + 2])) ||
+                !std::isxdigit(static_cast<unsigned char>(raw[at + 3])))
+                return false;
+            byte = static_cast<char>(std::stoi(raw.substr(at + 2, 2), nullptr, 16));
+            out.push_back(byte);
+            at += 4;
+            return true;
+        }
+        default: return false;
+    }
+    out.push_back(byte);
+    at += 2;
+    return true;
+}
+
 Token Lexer::stringLiteral() {
     const SourcePos pos{file_, baseLine_ + line_ - 1,
         line_ == 1 ? baseColumn_ + column_ - 1 : column_};
     advance();
-    std::string value;
+    std::string raw;
     while (peek() != '\0' && peek() != '"') {
         if (peek() == '\n') {
             diagnostics_.error(pos, "K003", "String literal cannot cross a physical line.",
@@ -123,29 +209,28 @@ Token Lexer::stringLiteral() {
             break;
         }
         if (peek() == '\\') {
-            advance();
-            const char escaped = advance();
-            switch (escaped) {
-                case 'n': value.push_back('\n'); break;
-                case 'r': value.push_back('\r'); break;
-                case 't': value.push_back('\t'); break;
-                case '"': value.push_back('"'); break;
-                case '\\': value.push_back('\\'); break;
-                case '\0': break;
-                default:
-                    diagnostics_.error(pos, "K004", "Unknown escape sequence.",
-                                       "Supported escapes are newline, carriage return, tab, quote, and backslash.");
-                    value.push_back(escaped);
-                    break;
+            const SourcePos escapePos{file_, baseLine_ + line_ - 1,
+                line_ == 1 ? baseColumn_ + column_ - 1 : column_};
+            std::size_t at = raw.size();
+            raw.push_back(advance());
+            if (peek() == '\0' || peek() == '\n') continue;
+            raw.push_back(advance());
+            if (raw.back() == 'x') {
+                for (int i = 0; i < 2 && std::isxdigit(static_cast<unsigned char>(peek())); ++i)
+                    raw.push_back(advance());
             }
-        } else {
-            value.push_back(advance());
+            std::string ignored;
+            if (!decodeEscape(raw, at, ignored))
+                diagnostics_.error(escapePos, "K004", "Unknown escape sequence.",
+                    "Supported escapes are \\n \\r \\t \\\" \\\\ \\{ \\} and \\xHH.");
+            continue;
         }
+        raw.push_back(advance());
     }
     if (peek() == '"') advance();
     else diagnostics_.error(pos, "K005", "Unterminated string literal.",
                             "Add a closing double quote.");
-    return make(TokenKind::String, std::move(value), pos);
+    return make(TokenKind::String, std::move(raw), pos);
 }
 
 std::vector<Token> Lexer::scan() {
@@ -168,6 +253,7 @@ std::vector<Token> Lexer::scan() {
             continue;
         }
         if (c == '/' && peek(1) == '/') { skipComment(); continue; }
+        if (c == '/' && peek(1) == '*') { skipBlockComment(); continue; }
         if (c == '#') {
             const SourcePos directivePos{file_, baseLine_ + line_ - 1,
                 line_ == 1 ? baseColumn_ + column_ - 1 : column_};
@@ -238,11 +324,13 @@ std::vector<Token> Lexer::scan() {
             case ',': tokens.push_back(make(TokenKind::Comma, ",", pos)); break;
             case ';': tokens.push_back(make(TokenKind::Semicolon, ";", pos)); break;
             case '.': tokens.push_back(make(TokenKind::Dot, ".", pos)); break;
-            case '+': tokens.push_back(make(TokenKind::Plus, "+", pos)); break;
-            case '-': tokens.push_back(make(TokenKind::Minus, "-", pos)); break;
-            case '*': tokens.push_back(make(TokenKind::Star, "*", pos)); break;
-            case '/': tokens.push_back(make(TokenKind::Slash, "/", pos)); break;
-            case '%': tokens.push_back(make(TokenKind::Percent, "%", pos)); break;
+            case '+': tokens.push_back(operatorOrCompound(TokenKind::Plus, "+", pos)); break;
+            case '-': tokens.push_back(operatorOrCompound(TokenKind::Minus, "-", pos)); break;
+            case '*': tokens.push_back(operatorOrCompound(TokenKind::Star, "*", pos)); break;
+            case '/': tokens.push_back(operatorOrCompound(TokenKind::Slash, "/", pos)); break;
+            case '%': tokens.push_back(operatorOrCompound(TokenKind::Percent, "%", pos)); break;
+            case '^': tokens.push_back(operatorOrCompound(TokenKind::Caret, "^", pos)); break;
+            case '~': tokens.push_back(make(TokenKind::Tilde, "~", pos)); break;
             case '=': {
                 const bool doubled = match('=');
                 tokens.push_back(make(doubled ? TokenKind::EqualEqual : TokenKind::Equal,
@@ -255,36 +343,31 @@ std::vector<Token> Lexer::scan() {
                                       doubled ? "!=" : "!", pos));
                 break;
             }
-            case '<': {
-                const bool doubled = match('=');
-                tokens.push_back(make(doubled ? TokenKind::LessEqual : TokenKind::Less,
-                                      doubled ? "<=" : "<", pos));
+            case '<':
+                if (match('<')) tokens.push_back(operatorOrCompound(TokenKind::ShiftLeft, "<<", pos));
+                else if (match('=')) tokens.push_back(make(TokenKind::LessEqual, "<=", pos));
+                else tokens.push_back(make(TokenKind::Less, "<", pos));
                 break;
-            }
-            case '>': {
-                const bool doubled = match('=');
-                tokens.push_back(make(doubled ? TokenKind::GreaterEqual : TokenKind::Greater,
-                                      doubled ? ">=" : ">", pos));
-                break;
-            }
-            case '&': {
-                if (match('&')) {
-                    tokens.push_back(make(TokenKind::AmpAmp, "&&", pos));
+            case '>':
+                if (peek() == '>' && peek(1) == '>') {
+                    advance(); advance();
+                    tokens.push_back(operatorOrCompound(TokenKind::ShiftRightLogical, ">>>", pos));
+                } else if (match('>')) {
+                    tokens.push_back(operatorOrCompound(TokenKind::ShiftRight, ">>", pos));
+                } else if (match('=')) {
+                    tokens.push_back(make(TokenKind::GreaterEqual, ">=", pos));
                 } else {
-                    diagnostics_.error(pos, "K006", "Unexpected character '&'.",
-                                       "Use && for logical and.");
+                    tokens.push_back(make(TokenKind::Greater, ">", pos));
                 }
                 break;
-            }
-            case '|': {
-                if (match('|')) {
-                    tokens.push_back(make(TokenKind::PipePipe, "||", pos));
-                } else {
-                    diagnostics_.error(pos, "K006", "Unexpected character '|'.",
-                                       "Use || for logical or.");
-                }
+            case '&':
+                if (match('&')) tokens.push_back(make(TokenKind::AmpAmp, "&&", pos));
+                else tokens.push_back(operatorOrCompound(TokenKind::Amp, "&", pos));
                 break;
-            }
+            case '|':
+                if (match('|')) tokens.push_back(make(TokenKind::PipePipe, "||", pos));
+                else tokens.push_back(operatorOrCompound(TokenKind::Pipe, "|", pos));
+                break;
             default:
                 diagnostics_.error(pos, "K006", std::string("Unexpected character '") + c + "'.",
                                    "Check spelling or remove the unsupported character.");

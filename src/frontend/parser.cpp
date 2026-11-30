@@ -1,4 +1,5 @@
 #include "parser.hpp"
+#include <algorithm>
 #include <utility>
 
 namespace kith {
@@ -41,6 +42,7 @@ bool Parser::takesName(TokenKind kind) const {
         case TokenKind::While:
         case TokenKind::For:
         case TokenKind::Repeat:
+        case TokenKind::Match:
         case TokenKind::Break:
         case TokenKind::Continue:
         case TokenKind::Return:
@@ -85,8 +87,8 @@ Program Parser::parse(bool allowEntry) {
         if (match(TokenKind::Struct)) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
-                    "Statements at the top level must come before a struct or function declaration.",
-                    "Move the top-level statements above the first struct/func, or wrap them in func main().");
+                    "A struct declaration cannot follow top-level statements.",
+                    "Declare structs and functions first and the top-level statements after them, or wrap the statements in func main().");
             program.structs.push_back(parseStruct());
             skipNewlines();
             continue;
@@ -94,8 +96,8 @@ Program Parser::parse(bool allowEntry) {
         if (match(TokenKind::Func)) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
-                    "Statements at the top level must come before a function declaration.",
-                    "Move the top-level statements above the first func, or wrap them in func main().");
+                    "A function declaration cannot follow top-level statements.",
+                    "Declare structs and functions first and the top-level statements after them, or wrap the statements in func main().");
             Function function = parseFunction();
             if (!allowEntry && function.name == "main")
                 diagnostics_.error(function.pos, "K115",
@@ -104,6 +106,25 @@ Program Parser::parse(bool allowEntry) {
             program.functions.push_back(std::move(function));
             skipNewlines();
             continue;
+        }
+        if (check(TokenKind::Fixed)) {
+            const std::size_t before = current_;
+            StmtPtr declaration = parseSimpleStatement();
+            if (declaration->expression && isConstantValue(*declaration->expression)) {
+                program.constants.push_back(Constant{declaration->name, declaration->pos,
+                                                     std::move(declaration->expression)});
+                match(TokenKind::Semicolon);
+                skipNewlines();
+                continue;
+            }
+            if (!allowEntry) {
+                diagnostics_.error(declaration->pos, "K123",
+                    "A fixed value in an imported file must be a compile-time constant.",
+                    "Use literals, operators and earlier constants, e.g. fixed LIMIT = 64 * 1024.");
+                skipNewlines();
+                continue;
+            }
+            current_ = before;
         }
         if (!allowEntry) {
             diagnostics_.error(peek().pos, "K116",
@@ -118,6 +139,7 @@ Program Parser::parse(bool allowEntry) {
         if (topLevel.empty()) topLevelPos = peek().pos;
         const std::size_t before = current_;
         topLevel.push_back(parseStatement());
+        collectAssignedNames(*topLevel.back(), topLevelVariables_);
         if (current_ == before) ++current_;
         match(TokenKind::Semicolon);
         skipNewlines();
@@ -224,7 +246,8 @@ bool Parser::looksLikeTargetAssign() const {
         break;
     }
     while (peek(look).kind == TokenKind::Newline) ++look;
-    return sawAccess && peek(look).kind == TokenKind::Equal;
+    return sawAccess && (peek(look).kind == TokenKind::Equal ||
+                         peek(look).kind == TokenKind::CompoundAssign);
 }
 
 ExprPtr Parser::makeName(const std::string& name, SourcePos pos) const {
@@ -293,6 +316,7 @@ StmtPtr Parser::parseStatement() {
     if (match(TokenKind::While)) return parseWhile();
     if (match(TokenKind::For)) return parseFor();
     if (match(TokenKind::Repeat)) return parseRepeat();
+    if (match(TokenKind::Match)) return parseMatch();
     if (match(TokenKind::Break)) {
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Break;
@@ -314,6 +338,10 @@ StmtPtr Parser::parseStatement() {
             statement->expression = parseExpression();
         return statement;
     }
+    return parseSimpleStatement();
+}
+
+StmtPtr Parser::parseSimpleStatement() {
     if (match(TokenKind::Fixed)) {
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Assign;
@@ -324,20 +352,31 @@ StmtPtr Parser::parseStatement() {
         statement->expression = parseExpression();
         return statement;
     }
-    if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Equal) {
-        auto statement = std::make_unique<Stmt>();
-        statement->kind = Stmt::Kind::Assign;
-        statement->pos = peek().pos;
-        statement->name = tokens_[current_++].text;
-        ++current_;
-        statement->expression = parseExpression();
-        return statement;
+    if (check(TokenKind::Identifier) &&
+        (peek(1).kind == TokenKind::Equal || peek(1).kind == TokenKind::CompoundAssign)) {
+        const Token name = tokens_[current_++];
+        const Token assign = tokens_[current_++];
+        auto value = parseExpression();
+        if (assign.kind == TokenKind::CompoundAssign)
+            value = makeBinary(assign.text, makeName(name.text, name.pos), std::move(value), assign.pos);
+        return makeAssign(name.text, std::move(value), name.pos);
     }
     if (looksLikeTargetAssign()) {
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Assign;
         statement->pos = peek().pos;
         statement->target = parsePrimary();
+        if (check(TokenKind::CompoundAssign)) {
+            const Token assign = tokens_[current_++];
+            if (containsCall(*statement->target))
+                diagnostics_.error(assign.pos, "K119",
+                    "A compound assignment target cannot contain a function call.",
+                    "Store the call result in a variable first, then write nums[i] " +
+                        assign.text + "= value.");
+            statement->expression = makeBinary(assign.text, cloneExpr(*statement->target),
+                                               parseExpression(), assign.pos);
+            return statement;
+        }
         consume(TokenKind::Equal, "Expected = in assignment.");
         statement->expression = parseExpression();
         return statement;
@@ -346,7 +385,54 @@ StmtPtr Parser::parseStatement() {
     statement->kind = Stmt::Kind::Expression;
     statement->pos = peek().pos;
     statement->expression = parseExpression();
+    if (check(TokenKind::CompoundAssign))
+        diagnostics_.error(peek().pos, "K120",
+            "Only a variable, struct field or array element can be assigned with " +
+                peek().text + "=.",
+            "Write total " + peek().text + "= value, p.x " + peek().text +
+                "= value, or nums[i] " + peek().text + "= value.");
     return statement;
+}
+
+bool Parser::isConstantValue(const Expr& expression) const {
+    switch (expression.kind) {
+        case Expr::Kind::Integer:
+        case Expr::Kind::Float:
+            return true;
+        case Expr::Kind::String:
+            return std::none_of(expression.stringParts.begin(), expression.stringParts.end(),
+                [](const StringPart& part) { return static_cast<bool>(part.expression); });
+        case Expr::Kind::Name:
+            return topLevelVariables_.count(expression.text) == 0;
+        case Expr::Kind::Unary:
+            return expression.left && isConstantValue(*expression.left);
+        case Expr::Kind::Binary:
+            return expression.left && expression.right &&
+                isConstantValue(*expression.left) && isConstantValue(*expression.right);
+        default:
+            return false;
+    }
+}
+
+void Parser::collectAssignedNames(const Stmt& statement,
+                                  std::unordered_set<std::string>& names) const {
+    if (statement.kind == Stmt::Kind::Assign && !statement.target && !statement.name.empty())
+        names.insert(statement.name);
+    if (statement.initializer) collectAssignedNames(*statement.initializer, names);
+    if (statement.step) collectAssignedNames(*statement.step, names);
+    for (const auto& branch : statement.branches)
+        for (const auto& inner : branch.body) collectAssignedNames(*inner, names);
+    for (const auto& inner : statement.elseBody) collectAssignedNames(*inner, names);
+    for (const auto& inner : statement.body) collectAssignedNames(*inner, names);
+}
+
+bool Parser::containsCall(const Expr& expression) const {
+    if (expression.kind == Expr::Kind::Call) return true;
+    if (expression.left && containsCall(*expression.left)) return true;
+    if (expression.right && containsCall(*expression.right)) return true;
+    for (const auto& argument : expression.arguments)
+        if (containsCall(*argument)) return true;
+    return false;
 }
 
 StmtPtr Parser::parseIf() {
@@ -391,39 +477,7 @@ StmtPtr Parser::parseWhile() {
 }
 
 StmtPtr Parser::parseForClause() {
-    if (match(TokenKind::Fixed)) {
-        auto statement = std::make_unique<Stmt>();
-        statement->kind = Stmt::Kind::Assign;
-        statement->isFixed = true;
-        statement->pos = tokens_[current_ - 1].pos;
-        statement->name = consume(TokenKind::Identifier, "Expected a name after fixed.").text;
-        consume(TokenKind::Equal, "Expected = in constant declaration.");
-        statement->expression = parseExpression();
-        return statement;
-    }
-    if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Equal) {
-        auto statement = std::make_unique<Stmt>();
-        statement->kind = Stmt::Kind::Assign;
-        statement->pos = peek().pos;
-        statement->name = tokens_[current_++].text;
-        ++current_;
-        statement->expression = parseExpression();
-        return statement;
-    }
-    if (looksLikeTargetAssign()) {
-        auto statement = std::make_unique<Stmt>();
-        statement->kind = Stmt::Kind::Assign;
-        statement->pos = peek().pos;
-        statement->target = parsePrimary();
-        consume(TokenKind::Equal, "Expected = in assignment.");
-        statement->expression = parseExpression();
-        return statement;
-    }
-    auto statement = std::make_unique<Stmt>();
-    statement->kind = Stmt::Kind::Expression;
-    statement->pos = peek().pos;
-    statement->expression = parseExpression();
-    return statement;
+    return parseSimpleStatement();
 }
 
 StmtPtr Parser::parseForIn(const Token& item) {
@@ -566,6 +620,80 @@ StmtPtr Parser::parseRepeat() {
     return statement;
 }
 
+StmtPtr Parser::parseMatch() {
+    const SourcePos pos = tokens_[current_ - 1].pos;
+    auto subject = parseExpression();
+    skipNewlines();
+    consume(TokenKind::LeftBrace, "Expected { after the match value.");
+    skipNewlines();
+
+    const std::string temp = "_kith_match_" + std::to_string(nextSynthetic_++);
+    auto chain = std::make_unique<Stmt>();
+    chain->kind = Stmt::Kind::If;
+    chain->pos = pos;
+    bool sawElse = false;
+
+    while (!check(TokenKind::RightBrace) && !check(TokenKind::End)) {
+        const SourcePos armPos = peek().pos;
+        if (match(TokenKind::Else)) {
+            if (sawElse)
+                diagnostics_.error(armPos, "K122", "A match can have only one else arm.",
+                                   "Merge the else arms into one block.");
+            skipNewlines();
+            consume(TokenKind::LeftBrace, "Expected { after else.");
+            chain->elseBody = parseBlock();
+            sawElse = true;
+            skipNewlines();
+            continue;
+        }
+        if (sawElse)
+            diagnostics_.error(armPos, "K122", "The else arm must be the last arm of a match.",
+                               "Move the else arm to the end; arms after it can never run.");
+        ExprPtr condition;
+        do {
+            skipNewlines();
+            const SourcePos patternPos = peek().pos;
+            auto low = parseExpression();
+            ExprPtr test;
+            if (check(TokenKind::Identifier) && peek().text == "to") {
+                ++current_;
+                auto high = parseExpression();
+                test = makeBinary("&&",
+                    makeBinary(">=", makeName(temp, patternPos), std::move(low), patternPos),
+                    makeBinary("<", makeName(temp, patternPos), std::move(high), patternPos),
+                    patternPos);
+            } else {
+                test = makeBinary("==", makeName(temp, patternPos), std::move(low), patternPos);
+            }
+            condition = condition
+                ? makeBinary("||", std::move(condition), std::move(test), patternPos)
+                : std::move(test);
+        } while (match(TokenKind::Comma));
+        skipNewlines();
+        consume(TokenKind::LeftBrace, "Expected { after the match pattern.");
+        Branch branch;
+        branch.condition = std::move(condition);
+        branch.body = parseBlock();
+        chain->branches.push_back(std::move(branch));
+        skipNewlines();
+    }
+    consume(TokenKind::RightBrace, "Expected } to close the match.");
+
+    auto block = std::make_unique<Stmt>();
+    block->kind = Stmt::Kind::Block;
+    block->pos = pos;
+    block->body.push_back(makeAssign(temp, std::move(subject), pos));
+    if (chain->branches.empty()) {
+        if (!sawElse)
+            diagnostics_.error(pos, "K121", "A match needs at least one arm.",
+                               "Write match value { 1 { ... } else { ... } }.");
+        for (auto& statement : chain->elseBody) block->body.push_back(std::move(statement));
+    } else {
+        block->body.push_back(std::move(chain));
+    }
+    return block;
+}
+
 int Parser::precedence(TokenKind kind) const {
     switch (kind) {
         case TokenKind::PipePipe: return 1;
@@ -573,8 +701,13 @@ int Parser::precedence(TokenKind kind) const {
         case TokenKind::EqualEqual: case TokenKind::BangEqual:
         case TokenKind::Less: case TokenKind::LessEqual:
         case TokenKind::Greater: case TokenKind::GreaterEqual: return 3;
-        case TokenKind::Plus: case TokenKind::Minus: return 4;
-        case TokenKind::Star: case TokenKind::Slash: case TokenKind::Percent: return 5;
+        case TokenKind::Pipe: return 4;
+        case TokenKind::Caret: return 5;
+        case TokenKind::Amp: return 6;
+        case TokenKind::ShiftLeft: case TokenKind::ShiftRight:
+        case TokenKind::ShiftRightLogical: return 7;
+        case TokenKind::Plus: case TokenKind::Minus: return 8;
+        case TokenKind::Star: case TokenKind::Slash: case TokenKind::Percent: return 9;
         default: return 0;
     }
 }
@@ -597,7 +730,7 @@ ExprPtr Parser::parseExpression(int minimumPrecedence) {
 }
 
 ExprPtr Parser::parseUnary() {
-    if (match(TokenKind::Minus) || match(TokenKind::Bang)) {
+    if (match(TokenKind::Minus) || match(TokenKind::Bang) || match(TokenKind::Tilde)) {
         const Token operation = tokens_[current_ - 1];
         auto expression = std::make_unique<Expr>();
         expression->kind = Expr::Kind::Unary;
@@ -715,32 +848,41 @@ ExprPtr Parser::parseString(const Token& token) {
     auto expression = std::make_unique<Expr>();
     expression->kind = Expr::Kind::String;
     expression->pos = token.pos;
-    const std::string& value = token.text;
+    const std::string& raw = token.text;
+    std::string literal;
+    const auto flushLiteral = [&]() {
+        if (literal.empty()) return;
+        expression->stringParts.push_back({std::move(literal), nullptr, token.pos});
+        literal.clear();
+    };
     std::size_t cursor = 0;
-    while (cursor < value.size()) {
-        const std::size_t opening = value.find('{', cursor);
-        if (opening == std::string::npos) {
-            expression->stringParts.push_back({value.substr(cursor), nullptr, token.pos});
-            break;
+    while (cursor < raw.size()) {
+        if (raw[cursor] == '\\') {
+            if (!Lexer::decodeEscape(raw, cursor, literal)) ++cursor;
+            continue;
         }
-        if (opening > cursor)
-            expression->stringParts.push_back({value.substr(cursor, opening - cursor), nullptr, token.pos});
-        const std::size_t closing = value.find('}', opening + 1);
+        if (raw[cursor] != '{') {
+            literal.push_back(raw[cursor++]);
+            continue;
+        }
+        const std::size_t closing = raw.find('}', cursor + 1);
         if (closing == std::string::npos) {
             diagnostics_.error(token.pos, "K106", "Unclosed string interpolation.",
-                               "Close the expression with } or escape the brace.");
-            expression->stringParts.push_back({value.substr(opening), nullptr, token.pos});
+                               "Close the expression with }, or write \\{ for a literal brace.");
+            literal += raw.substr(cursor);
             break;
         }
-        const std::string inner = value.substr(opening + 1, closing - opening - 1);
-        const int column = token.pos.column + static_cast<int>(opening) + 2;
+        flushLiteral();
+        const std::string inner = raw.substr(cursor + 1, closing - cursor - 1);
+        const int column = token.pos.column + static_cast<int>(cursor) + 2;
         Parser inlineParser(file_, inner, diagnostics_, token.pos.line, column);
         auto valueExpression = inlineParser.parseExpressionOnly();
         expression->stringParts.push_back({"", std::move(valueExpression),
             SourcePos{token.pos.file, token.pos.line, column}});
         cursor = closing + 1;
     }
-    if (value.empty()) expression->stringParts.push_back({"", nullptr, token.pos});
+    flushLiteral();
+    if (expression->stringParts.empty()) expression->stringParts.push_back({"", nullptr, token.pos});
     return expression;
 }
 

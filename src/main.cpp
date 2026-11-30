@@ -2,6 +2,7 @@
 #include "frontend/loader.hpp"
 #include "frontend/parser.hpp"
 #include "semantic/analyzer.hpp"
+#include "semantic/constants.hpp"
 #include "optimizer/optimizer.hpp"
 #include "backend/masm_emitter.hpp"
 #include "backend/llvm_emitter.hpp"
@@ -25,7 +26,6 @@
 
 namespace fs = std::filesystem;
 
-// Run one toolchain command. Windows uses _spawnv; POSIX forks and execs.
 static bool spawnTool(const fs::path& executable, const std::vector<std::string>& arguments) {
 #if defined(_WIN32)
     std::vector<std::string> storage;
@@ -304,7 +304,6 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
         .parent_path().parent_path();
     fs::path clang = vsRoot / "VC" / "Tools" / "Llvm" / "bin" / "clang.exe";
     if (!fs::exists(clang)) {
-        // Visual Studio does not always ship LLVM; an LLVM install on PATH works too.
         const char* pathVariable = std::getenv("PATH");
         std::string search = pathVariable ? pathVariable : "";
         std::size_t start = 0;
@@ -321,8 +320,6 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
         }
     }
     if (!fs::exists(clang)) {
-        // Visual Studio does not always ship LLVM, and the LLVM installer does
-        // not always edit PATH for the current process; check the usual spots.
         const std::vector<fs::path> known = {
             R"(C:\Program Files\LLVM\bin\clang.exe)",
             R"(C:\Program Files (x86)\LLVM\bin\clang.exe)",
@@ -629,6 +626,7 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, std::string> sources;
     std::vector<std::string> loadedFiles;
     kith::Program program = kith::loadProgram(sourcePath, diagnostics, sources, loadedFiles);
+    kith::resolveConstants(program, diagnostics);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
     if (diagnostics.hasErrors()) {

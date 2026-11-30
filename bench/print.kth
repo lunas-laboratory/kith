@@ -1,0 +1,3 @@
+for i = 0 to 1000000 {
+    output.line("line {i} value {i * 3}")
+}

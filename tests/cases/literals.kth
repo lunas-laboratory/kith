@@ -1,0 +1,18 @@
+#use "./literals_shared.kth"
+
+fixed MB = KB * KB
+fixed NAME = "kith"
+fixed NEG = -2.5
+
+func megabytes(n) {
+    return n * MB
+}
+
+output.line("mb: {megabytes(3)}")
+output.line("name: {NAME}")
+output.line("neg: {NEG}")
+output.line("sep: {1_000_000}")
+output.line("bin: {0b1111}")
+output.line("exp: {1.5e3}")
+output.line("braces: \{x\}")
+output.line("hex: \x4B\x49")

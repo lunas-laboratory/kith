@@ -109,6 +109,16 @@ void Analyzer::collectStatements(Function& function, const std::vector<StmtPtr>&
     function.slotStructNames.resize(function.slotNames.size());
 }
 
+namespace {
+bool isBitwiseOperator(const std::string& op) {
+    return op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" || op == ">>>";
+}
+
+bool bitwiseOperand(ValueType type) {
+    return type == ValueType::Unknown || type == ValueType::Integer || type == ValueType::Pointer;
+}
+}
+
 bool Analyzer::numeric(ValueType type) const {
     return type == ValueType::Integer || type == ValueType::Float;
 }
@@ -217,6 +227,10 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         return true;
     }
     if (name == "array.pop") {
+        arity = 1;
+        return true;
+    }
+    if (name == "int" || name == "float") {
         arity = 1;
         return true;
     }
@@ -476,7 +490,7 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
         }
         case Expr::Kind::Unary: {
             const auto operand = inferExpression(function, *expression.left);
-            expression.type = expression.text == "!"
+            expression.type = expression.text == "!" || expression.text == "~"
                 ? ValueType::Integer
                 : (operand == ValueType::Unknown ? ValueType::Integer : operand);
             return expression.type;
@@ -487,7 +501,8 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             const bool comparison = expression.text == "==" || expression.text == "!=" ||
                 expression.text == "<" || expression.text == "<=" ||
                 expression.text == ">" || expression.text == ">=";
-            if (expression.text == "&&" || expression.text == "||" || comparison)
+            if (expression.text == "&&" || expression.text == "||" || comparison ||
+                isBitwiseOperator(expression.text))
                 expression.type = ValueType::Integer;
             else if (left == ValueType::Float || right == ValueType::Float)
                 expression.type = ValueType::Float;
@@ -505,6 +520,8 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             for (auto& argument : expression.arguments)
                 arguments.push_back(inferExpression(function, *argument));
 
+            if (expression.text == "int") return expression.type = ValueType::Integer;
+            if (expression.text == "float") return expression.type = ValueType::Float;
             if (expression.text == "compiler.black_box")
                 return expression.type = arguments.empty() ? ValueType::Unknown : arguments.front();
             if (expression.text == "memory.alloc" || expression.text == "memory.allocate" ||
@@ -1078,6 +1095,23 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                     "Use time.start(0_ms), time.start(0_s), or time.start(0_ns). The zero selects a display unit; it does not delay execution.");
             }
         }
+        if ((expression.text == "int" || expression.text == "float") &&
+            expression.arguments.size() == 1) {
+            const ValueType from = expression.arguments.front()->type;
+            const bool fromNumber = from == ValueType::Unknown || numeric(from);
+            if (expression.text == "int" && !fromNumber && from != ValueType::Pointer)
+                diagnostics_.error(expression.pos, "K252",
+                    "int expects a number or an address.",
+                    from == ValueType::String
+                        ? "Use string.parse_int(text) to read an integer from text."
+                        : "Pass an integer, a float (truncated toward zero) or a pointer.");
+            if (expression.text == "float" && !fromNumber)
+                diagnostics_.error(expression.pos, "K252",
+                    "float expects a number.",
+                    from == ValueType::String
+                        ? "Use string.parse_float(text) to read a float from text."
+                        : "Pass an integer or a float.");
+        }
         if (expression.text == "sleep" && !expression.arguments.empty() &&
             !numeric(expression.arguments.front()->type))
             diagnostics_.error(expression.pos, "K218", "sleep requires a numeric duration.",
@@ -1421,6 +1455,12 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                 "Use .length on arrays/strings or a declared field on a struct value.");
         return;
     }
+    if (expression.kind == Expr::Kind::Unary && expression.text == "~" && expression.left &&
+        !bitwiseOperand(expression.left->type))
+        diagnostics_.error(expression.pos, "K251", "Bitwise not ~ requires an integer operand.",
+                           expression.left->type == ValueType::Float
+                               ? "Convert with int(value) first; bit operations are not defined on floats."
+                               : "Apply ~ to an integer or an address.");
     if (expression.kind == Expr::Kind::Binary && expression.left && expression.right) {
         const auto left = expression.left->type;
         const auto right = expression.right->type;
@@ -1430,7 +1470,14 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         const bool logical = expression.text == "&&" || expression.text == "||";
         const bool pointerArithmetic = (left == ValueType::Pointer && right == ValueType::Integer &&
             (expression.text == "+" || expression.text == "-"));
-        if (logical) {
+        if (isBitwiseOperator(expression.text)) {
+            if (!bitwiseOperand(left) || !bitwiseOperand(right))
+                diagnostics_.error(expression.pos, "K251",
+                    "Bitwise operator " + expression.text + " requires integer operands.",
+                    left == ValueType::Float || right == ValueType::Float
+                        ? "Convert with int(value) first; bit operations are not defined on floats."
+                        : "Use integers or addresses with & | ^ << >> >>>.");
+        } else if (logical) {
             if ((left != ValueType::Unknown && !numeric(left)) ||
                 (right != ValueType::Unknown && !numeric(right)))
                 diagnostics_.error(expression.pos, "K238",

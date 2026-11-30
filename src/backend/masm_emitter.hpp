@@ -34,6 +34,7 @@ private:
                       BuiltinOp op, int depth);
     void emitOutput(const Function& function, const Expr& expression, int depth);
     void emitString(const Function& function, const Expr& expression, int depth);
+    void emitStringValue(const Function& function, const Expr& expression, int depth);
     void emitError(const Function& function, const Expr& expression, int depth);
     void emitStringErr(const Function& function, const Expr& expression, int depth);
     void emitText(const std::string& text);

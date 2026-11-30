@@ -1,14 +1,92 @@
 #include "optimizer.hpp"
+#include <cstdint>
 #include <limits>
 
 namespace kith {
+namespace {
+std::int64_t wrap(std::uint64_t bits) { return static_cast<std::int64_t>(bits); }
+std::uint64_t bitsOf(std::int64_t value) { return static_cast<std::uint64_t>(value); }
+
+unsigned shiftCount(std::int64_t count) { return static_cast<unsigned>(count & 63); }
+
+bool hasSideEffects(const Expr& expression) {
+    if (expression.kind == Expr::Kind::Call) return true;
+    if (expression.left && hasSideEffects(*expression.left)) return true;
+    if (expression.right && hasSideEffects(*expression.right)) return true;
+    for (const auto& argument : expression.arguments)
+        if (hasSideEffects(*argument)) return true;
+    for (const auto& part : expression.stringParts)
+        if (part.expression && hasSideEffects(*part.expression)) return true;
+    return false;
+}
+
+void becomeInteger(Expr& expression, std::int64_t value) {
+    expression.kind = Expr::Kind::Integer;
+    expression.type = ValueType::Integer;
+    expression.integer = value;
+    expression.left.reset();
+    expression.right.reset();
+    expression.text.clear();
+}
+
+void becomeFloat(Expr& expression, double value) {
+    expression.kind = Expr::Kind::Float;
+    expression.type = ValueType::Float;
+    expression.floating = value;
+    expression.left.reset();
+    expression.right.reset();
+    expression.text.clear();
+}
+
+bool foldIntegers(const std::string& op, std::int64_t a, std::int64_t b, std::int64_t& out) {
+    const bool trapping = b == 0 || (a == std::numeric_limits<std::int64_t>::min() && b == -1);
+    if (op == "+") out = wrap(bitsOf(a) + bitsOf(b));
+    else if (op == "-") out = wrap(bitsOf(a) - bitsOf(b));
+    else if (op == "*") out = wrap(bitsOf(a) * bitsOf(b));
+    else if (op == "/") { if (trapping) return false; out = a / b; }
+    else if (op == "%") { if (trapping) return false; out = a % b; }
+    else if (op == "&") out = a & b;
+    else if (op == "|") out = a | b;
+    else if (op == "^") out = a ^ b;
+    else if (op == "<<") out = wrap(bitsOf(a) << shiftCount(b));
+    else if (op == ">>") out = a >> shiftCount(b);
+    else if (op == ">>>") out = wrap(bitsOf(a) >> shiftCount(b));
+    else if (op == "==") out = a == b;
+    else if (op == "!=") out = a != b;
+    else if (op == "<") out = a < b;
+    else if (op == "<=") out = a <= b;
+    else if (op == ">") out = a > b;
+    else if (op == ">=") out = a >= b;
+    else if (op == "&&") out = (a != 0 && b != 0) ? 1 : 0;
+    else if (op == "||") out = (a != 0 || b != 0) ? 1 : 0;
+    else return false;
+    return true;
+}
+}
+
 void Optimizer::optimize(Program& program) {
     for (auto& function : program.functions) optimizeStatements(function.body);
+}
+
+void Optimizer::foldExpression(ExprPtr& expression) {
+    optimizeExpression(expression);
 }
 
 void Optimizer::optimizeStatements(std::vector<StmtPtr>& statements) {
     for (auto& statement : statements) {
         if (statement->expression) optimizeExpression(statement->expression);
+        if (statement->initializer) {
+            std::vector<StmtPtr> clause;
+            clause.push_back(std::move(statement->initializer));
+            optimizeStatements(clause);
+            statement->initializer = std::move(clause.front());
+        }
+        if (statement->step) {
+            std::vector<StmtPtr> clause;
+            clause.push_back(std::move(statement->step));
+            optimizeStatements(clause);
+            statement->step = std::move(clause.front());
+        }
         for (auto& branch : statement->branches) {
             if (branch.condition) optimizeExpression(branch.condition);
             optimizeStatements(branch.body);
@@ -26,20 +104,19 @@ void Optimizer::optimizeExpression(ExprPtr& expression) {
     for (auto& part : expression->stringParts)
         if (part.expression) optimizeExpression(part.expression);
 
-    if (expression->kind == Expr::Kind::Unary && expression->left &&
-        expression->left->kind == Expr::Kind::Integer) {
-        const auto value = expression->left->integer;
-        if (expression->text == "-" && value != std::numeric_limits<std::int64_t>::min()) {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = -value;
-            expression->left.reset();
-            expression->text.clear();
-        } else if (expression->text == "!") {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = value == 0 ? 1 : 0;
-            expression->left.reset();
-            expression->text.clear();
+    if (expression->kind == Expr::Kind::Unary && expression->left) {
+        const Expr& operand = *expression->left;
+        if (operand.kind == Expr::Kind::Integer) {
+            const auto value = operand.integer;
+            if (expression->text == "-") becomeInteger(*expression, wrap(0 - bitsOf(value)));
+            else if (expression->text == "!") becomeInteger(*expression, value == 0 ? 1 : 0);
+            else if (expression->text == "~") becomeInteger(*expression, ~value);
+        } else if (operand.kind == Expr::Kind::Float) {
+            const auto value = operand.floating;
+            if (expression->text == "-") becomeFloat(*expression, -value);
+            else if (expression->text == "!") becomeInteger(*expression, value == 0.0 ? 1 : 0);
         }
+        return;
     }
 
     if (expression->kind != Expr::Kind::Binary || !expression->left || !expression->right) return;
@@ -48,78 +125,49 @@ void Optimizer::optimizeExpression(ExprPtr& expression) {
     const bool rightInt = expression->right->kind == Expr::Kind::Integer;
     const bool leftFloat = expression->left->kind == Expr::Kind::Float;
     const bool rightFloat = expression->right->kind == Expr::Kind::Float;
+    const std::string& op = expression->text;
 
     if (leftInt && rightInt) {
-        const auto a = expression->left->integer;
-        const auto b = expression->right->integer;
         std::int64_t value = 0;
-        bool folded = true;
-        if (expression->text == "+") value = a + b;
-        else if (expression->text == "-") value = a - b;
-        else if (expression->text == "*") value = a * b;
-        else if (expression->text == "/" && b != 0) value = a / b;
-        else if (expression->text == "%" && b != 0) value = a % b;
-        else if (expression->text == "==") value = a == b;
-        else if (expression->text == "!=") value = a != b;
-        else if (expression->text == "<") value = a < b;
-        else if (expression->text == "<=") value = a <= b;
-        else if (expression->text == ">") value = a > b;
-        else if (expression->text == ">=") value = a >= b;
-        else if (expression->text == "&&") value = (a != 0 && b != 0) ? 1 : 0;
-        else if (expression->text == "||") value = (a != 0 || b != 0) ? 1 : 0;
-        else folded = false;
-
-        if (folded) {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = value;
-            expression->left.reset();
-            expression->right.reset();
-            expression->text.clear();
-        }
+        if (foldIntegers(op, expression->left->integer, expression->right->integer, value))
+            becomeInteger(*expression, value);
         return;
     }
 
-    const bool zeroLeft = leftInt && expression->left->integer == 0;
-    const bool zeroRight = rightInt && expression->right->integer == 0;
-    const bool oneLeft = leftInt && expression->left->integer == 1;
-    const bool oneRight = rightInt && expression->right->integer == 1;
-    if (expression->text == "+") {
-        if (zeroRight) expression = std::move(expression->left);
-        else if (zeroLeft) expression = std::move(expression->right);
-        return;
-    }
-    if (expression->text == "-") {
-        if (zeroRight) expression = std::move(expression->left);
-        return;
-    }
-    if (expression->text == "*") {
-        if (oneRight) expression = std::move(expression->left);
-        else if (oneLeft) expression = std::move(expression->right);
-        else if (zeroLeft || zeroRight) {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = 0;
-            expression->left.reset();
-            expression->right.reset();
-            expression->text.clear();
+    if (expression->type == ValueType::Integer) {
+        const auto isInt = [](const ExprPtr& side, std::int64_t value) {
+            return side->kind == Expr::Kind::Integer && side->integer == value;
+        };
+        const bool leftPure = !hasSideEffects(*expression->left);
+        if (op == "+" || op == "|" || op == "^") {
+            if (isInt(expression->right, 0)) { expression = std::move(expression->left); return; }
+            if (isInt(expression->left, 0)) { expression = std::move(expression->right); return; }
+        } else if (op == "-" || op == "<<" || op == ">>" || op == ">>>") {
+            if (isInt(expression->right, 0)) { expression = std::move(expression->left); return; }
+        } else if (op == "*") {
+            if (isInt(expression->right, 1)) { expression = std::move(expression->left); return; }
+            if (isInt(expression->left, 1)) { expression = std::move(expression->right); return; }
+            if ((isInt(expression->right, 0) && leftPure) ||
+                (isInt(expression->left, 0) && !hasSideEffects(*expression->right))) {
+                becomeInteger(*expression, 0);
+                return;
+            }
+        } else if (op == "/") {
+            if (isInt(expression->right, 1)) { expression = std::move(expression->left); return; }
+        } else if (op == "%") {
+            if ((isInt(expression->right, 1) || isInt(expression->right, -1)) && leftPure) {
+                becomeInteger(*expression, 0);
+                return;
+            }
+        } else if (op == "&") {
+            if ((isInt(expression->right, 0) && leftPure) ||
+                (isInt(expression->left, 0) && !hasSideEffects(*expression->right))) {
+                becomeInteger(*expression, 0);
+                return;
+            }
+            if (isInt(expression->right, -1)) { expression = std::move(expression->left); return; }
+            if (isInt(expression->left, -1)) { expression = std::move(expression->right); return; }
         }
-        return;
-    }
-    if (expression->text == "/") {
-        if (oneRight) expression = std::move(expression->left);
-        return;
-    }
-    if (expression->text == "%") {
-        const bool oneDivisor = rightInt &&
-            (expression->right->integer == 1 || expression->right->integer == -1);
-        const bool safeZero = zeroLeft && rightInt && !zeroRight;
-        if (oneDivisor || safeZero) {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = 0;
-            expression->left.reset();
-            expression->right.reset();
-            expression->text.clear();
-        }
-        return;
     }
 
     if ((leftInt || leftFloat) && (rightInt || rightFloat)) {
@@ -127,36 +175,16 @@ void Optimizer::optimizeExpression(ExprPtr& expression) {
                                    : static_cast<double>(expression->left->integer);
         const double b = rightFloat ? expression->right->floating
                                     : static_cast<double>(expression->right->integer);
-        const auto op = expression->text;
-        if (op == "+" || op == "-" || op == "*" || (op == "/" && b != 0.0)) {
-            double out = 0.0;
-            if (op == "+") out = a + b;
-            else if (op == "-") out = a - b;
-            else if (op == "*") out = a * b;
-            else out = a / b;
-            expression->kind = Expr::Kind::Float;
-            expression->floating = out;
-            expression->left.reset();
-            expression->right.reset();
-            expression->text.clear();
-            return;
-        }
-        std::int64_t cmp = 0;
-        bool isCmp = true;
-        if (op == "==") cmp = a == b;
-        else if (op == "!=") cmp = a != b;
-        else if (op == "<") cmp = a < b;
-        else if (op == "<=") cmp = a <= b;
-        else if (op == ">") cmp = a > b;
-        else if (op == ">=") cmp = a >= b;
-        else isCmp = false;
-        if (isCmp) {
-            expression->kind = Expr::Kind::Integer;
-            expression->integer = cmp;
-            expression->left.reset();
-            expression->right.reset();
-            expression->text.clear();
-        }
+        if (op == "+") { becomeFloat(*expression, a + b); return; }
+        if (op == "-") { becomeFloat(*expression, a - b); return; }
+        if (op == "*") { becomeFloat(*expression, a * b); return; }
+        if (op == "/" && b != 0.0) { becomeFloat(*expression, a / b); return; }
+        if (op == "==") becomeInteger(*expression, a == b);
+        else if (op == "!=") becomeInteger(*expression, a != b);
+        else if (op == "<") becomeInteger(*expression, a < b);
+        else if (op == "<=") becomeInteger(*expression, a <= b);
+        else if (op == ">") becomeInteger(*expression, a > b);
+        else if (op == ">=") becomeInteger(*expression, a >= b);
     }
 }
 }
