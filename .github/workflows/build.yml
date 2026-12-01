@@ -54,6 +54,9 @@ jobs:
       - name: Memory of another process
         if: always()
         run: python3 tests/ci/process.py
+      - name: Memory use stays low
+        if: always()
+        run: python3 tests/ci/memory_use.py
 
   windows:
     name: windows ${{ matrix.backend }} ${{ matrix.level }}
@@ -100,6 +103,9 @@ jobs:
       - name: Memory of another process
         if: always()
         run: python tests/ci/process.py
+      - name: Memory use stays low
+        if: always()
+        run: python tests/ci/memory_use.py
       - name: Random programs
         if: always()
         run: |
@@ -108,6 +114,10 @@ jobs:
           python tests/ci/fuzz_nested.py 1000 15
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python tests/ci/fuzz_together.py 1000 15
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tests/ci/fuzz_memory.py 1000 15
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tests/ci/fuzz_broken.py 1000 150
       - name: Registers and stack in every assembly routine
         if: always() && matrix.backend == 'masm'
         run: |
@@ -173,6 +183,12 @@ jobs:
       - name: together against normal loops
         if: always()
         run: python3 tests/ci/fuzz_together.py $((FIRST * 1000 + 1)) "$COUNT"
+      - name: Automatic freeing against Python, with AddressSanitizer
+        if: always()
+        run: python3 tests/ci/fuzz_memory.py $((FIRST * 1000 + 1)) "$COUNT" --sanitize
+      - name: Damaged programs never freeze the compiler
+        if: always()
+        run: python3 tests/ci/fuzz_broken.py $((FIRST * 10000 + 1)) $((COUNT * 25))
 
   benchmarks:
     name: benchmarks give the same results as C

@@ -480,18 +480,15 @@ divide:
   %base = load i64, ptr %state, align 8
   %context = call ptr @kith_worker_context()
   %nested = icmp ne ptr %context, null
-  %single.bit = and i64 %flags, 2
-  %single = icmp ne i64 %single.bit, 0
-  %light.bit = and i64 %flags, 4
+  %light.bit = and i64 %flags, 2
   %light = icmp ne i64 %light.bit, 0
   %quick = and i1 %light, %small
   %one = icmp eq i64 %chunks, 1
   %cpus = call i64 @kith_worker_cpus()
   %workers = select i1 %waiting, i64 256, i64 %cpus
   %alone = icmp ult i64 %workers, 2
-  %r1 = or i1 %nested, %single
   %r2 = or i1 %quick, %one
-  %r3 = or i1 %r1, %r2
+  %r3 = or i1 %nested, %r2
   %sequential = or i1 %r3, %alone
   br i1 %sequential, label %serial, label %probe
 probe:

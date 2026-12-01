@@ -82,6 +82,32 @@ struct Stmt {
     std::vector<StmtPtr> body;
 };
 
+inline std::vector<StmtPtr> cloneStatements(const std::vector<StmtPtr>& statements);
+
+inline StmtPtr cloneStmt(const Stmt& statement) {
+    auto copy = std::make_unique<Stmt>();
+    copy->kind = statement.kind;
+    copy->pos = statement.pos;
+    copy->name = statement.name;
+    copy->isFixed = statement.isFixed;
+    copy->together = statement.together;
+    if (statement.target) copy->target = cloneExpr(*statement.target);
+    if (statement.expression) copy->expression = cloneExpr(*statement.expression);
+    if (statement.initializer) copy->initializer = cloneStmt(*statement.initializer);
+    if (statement.step) copy->step = cloneStmt(*statement.step);
+    for (const auto& branch : statement.branches)
+        copy->branches.push_back({cloneExpr(*branch.condition), cloneStatements(branch.body)});
+    copy->elseBody = cloneStatements(statement.elseBody);
+    copy->body = cloneStatements(statement.body);
+    return copy;
+}
+
+inline std::vector<StmtPtr> cloneStatements(const std::vector<StmtPtr>& statements) {
+    std::vector<StmtPtr> copies;
+    for (const auto& statement : statements) copies.push_back(cloneStmt(*statement));
+    return copies;
+}
+
 struct GlobalDecl {
     std::string name;
     SourcePos pos;

@@ -203,6 +203,10 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 0;
         return true;
     }
+    if (name == "_kith.release" || name == "_kith.copy") {
+        arity = 1;
+        return true;
+    }
     if (name == "int" || name == "float" || name == "_kith.bits" || name == "_kith.bits32" ||
         name == "_kith.value" || name == "_kith.value32") {
         arity = 1;
@@ -400,12 +404,15 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             makeList(expression, {});
             for (auto& item : expression.arguments)
                 makeList(expression, inferExpression(function, *item));
+            for (auto& item : expression.arguments)
+                guessFromUse(function, *item, expression.type.elementType());
             return expression.type;
         case Expr::Kind::Member: {
             inferExpression(function, *expression.left);
             expression.fieldIndex = -1;
             if (expression.text == "length") {
-                guessFromUse(function, *expression.left, listType());
+                if (guess_ == Guess::Lengths)
+                    guessFromUse(function, *expression.left, listType());
                 expression.type = ValueType::Integer;
                 return expression.type;
             }
@@ -425,8 +432,7 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
         case Expr::Kind::Index: {
             inferExpression(function, *expression.left);
             inferExpression(function, *expression.right);
-            guessFromUse(function, *expression.left,
-                         expression.right->type == ValueType::String ? mapType() : listType());
+            guessFromUse(function, *expression.left, indexedType(expression));
             if (expression.left->type == ValueType::Map)
                 learnKey(expression.left->type, expression.right->type);
             if (expression.left->type == ValueType::Array || expression.left->type == ValueType::Map)
@@ -464,16 +470,13 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             arguments.reserve(expression.arguments.size());
             for (auto& argument : expression.arguments)
                 arguments.push_back(inferExpression(function, *argument));
-            if (!arguments.empty() && expression.text != "map.new") {
-                if (expression.text.rfind("map.", 0) == 0)
-                    guessFromUse(function, *expression.arguments[0], mapType());
-                else if (expression.text.rfind("array.", 0) == 0)
-                    guessFromUse(function, *expression.arguments[0], listType());
-            }
+            guessArguments(function, expression);
 
             if (inferMapCall(expression)) return expression.type;
             if (expression.text == "_kith.value" || expression.text == "_kith.value32")
                 return expression.type = ValueType::Float;
+            if (expression.text == "_kith.release" || expression.text == "_kith.copy")
+                return expression.type = ValueType::Integer;
             if (expression.text == "_kith.syscall" || expression.text == "_kith.table" ||
                 expression.text == "_kith.bits" || expression.text == "_kith.bits32")
                 return expression.type = ValueType::Integer;
@@ -665,13 +668,64 @@ void Analyzer::learnStore(const Expr& target, const Type& value) {
     }
 }
 
+void Analyzer::guessArguments(Function& function, Expr& call) {
+    static const std::unordered_set<std::string> textFunctions = {
+        "string.slice", "string.trim", "string.upper", "string.lower", "string.repeat",
+        "string.replace", "string.split", "string.concat", "string.length", "string.has",
+        "string.find", "string.starts_with", "string.ends_with", "string.chars",
+        "string.lines", "string.parse_int", "string.parse_float", "string.compare"
+    };
+    auto& arguments = call.arguments;
+    if (guess_ == Guess::None || arguments.empty()) return;
+    if (call.text == "map.new") {
+        for (std::size_t i = 1; i < arguments.size(); i += 2)
+            guessFromUse(function, *arguments[i], call.type.elementType());
+    } else if (call.text.rfind("map.", 0) == 0) {
+        guessFromUse(function, *arguments[0], mapType());
+    } else if (call.text.rfind("array.", 0) == 0 || call.text == "string.join") {
+        guessFromUse(function, *arguments[0], listType());
+        if (call.text == "array.push" && arguments.size() == 2)
+            guessFromUse(function, *arguments[1], arguments[0]->type.elementType());
+    } else if (textFunctions.count(call.text)) {
+        guessFromUse(function, *arguments[0], ValueType::String);
+    } else if (const StructDef* definition = findStruct(call.text)) {
+        for (std::size_t i = 0; i < arguments.size() && i < definition->fieldTypes.size(); ++i)
+            guessFromUse(function, *arguments[i], definition->fieldTypes[i]);
+    }
+}
+
+void Analyzer::noteLoopSource(const Stmt& assignment) {
+    const Expr& value = *assignment.expression;
+    if (assignment.name.rfind("_kith_in_arr_", 0) == 0) {
+        if (value.kind == Expr::Kind::Name) loopSources_[assignment.name] = value.text;
+        return;
+    }
+    if (value.kind != Expr::Kind::Index || value.left->kind != Expr::Kind::Name) return;
+    const auto source = loopSources_.find(value.left->text);
+    if (source != loopSources_.end()) loopSources_[assignment.name] = source->second;
+}
+
+Type Analyzer::indexedType(const Expr& index) const {
+    const auto source = loopSources_.find(index.right->text);
+    const bool ownKey = index.left->kind == Expr::Kind::Name &&
+        index.right->kind == Expr::Kind::Name && source != loopSources_.end() &&
+        source->second == index.left->text;
+    return ownKey || index.right->type == ValueType::String ? mapType() : listType();
+}
+
 void Analyzer::guessFromUse(Function& function, Expr& value, const Type& use) {
-    if (guess_ != Guess::Containers || value.type != ValueType::Unknown || !isContainer(use) ||
+    const bool clear = isContainer(use) || use == ValueType::String;
+    const bool guessing = guess_ == Guess::Uses || guess_ == Guess::Lengths;
+    if (!guessing || value.type != ValueType::Unknown || !clear ||
         (use == ValueType::Map && !functionsByName_.count("_kith_map_read")))
         return;
     const auto slot = function.slots.find(value.text);
+    const bool part = value.kind == Expr::Kind::Call && !value.arguments.empty() &&
+        (value.text == "array.pop" || value.text == "map.get" || isArrayOperation(value));
     if (value.kind == Expr::Kind::Name && slot != function.slots.end())
         setSlotType(function, slot->second, use);
+    else if (part)
+        note(learnCell(value.arguments.front()->type.element, use));
     else
         learnStore(value, use);
 }
@@ -680,9 +734,11 @@ void Analyzer::inferAssign(Function& function, Stmt& statement) {
     if (statement.target) {
         inferExpression(function, *statement.target);
         learnStore(*statement.target, inferExpression(function, *statement.expression));
+        guessFromUse(function, *statement.expression, statement.target->type);
         return;
     }
     Type type = inferExpression(function, *statement.expression);
+    noteLoopSource(statement);
     if (type == ValueType::Map && statement.name.rfind("_kith_in_arr_", 0) == 0) {
         auto keys = std::make_unique<Expr>();
         keys->kind = Expr::Kind::Call;
@@ -712,6 +768,8 @@ void Analyzer::inferStatements(Function& function, const std::vector<StmtPtr>& s
                 setReturnType(function, statement->expression
                     ? inferExpression(function, *statement->expression)
                     : Type(ValueType::Integer));
+                if (statement->expression)
+                    guessFromUse(function, *statement->expression, function.returnType);
                 break;
             case Stmt::Kind::While:
                 inferExpression(function, *statement->expression);
@@ -755,6 +813,7 @@ void Analyzer::inferStatements(Function& function, const std::vector<StmtPtr>& s
 }
 
 void Analyzer::inferFunction(Function& function) {
+    loopSources_.clear();
     inferStatements(function, function.body);
     if (function.body.empty()) return;
     const Stmt& last = *function.body.back();
@@ -789,7 +848,7 @@ void Analyzer::inferUntilStable(Program& program) {
 }
 
 void Analyzer::inferTypes(Program& program) {
-    for (const Guess guess : {Guess::None, Guess::Containers, Guess::Numbers}) {
+    for (const Guess guess : {Guess::None, Guess::Uses, Guess::Lengths, Guess::Numbers}) {
         guess_ = guess;
         inferUntilStable(program);
     }
@@ -828,8 +887,7 @@ bool Analyzer::inferMapCall(Expr& call) {
             makeList(call, {});
             return true;
         }
-        call.type = ValueType::Array;
-        call.type.element = call.text == "map.keys" ? map.key : map.element;
+        call.type = listSharing(call.text == "map.keys" ? map.key : map.element);
         return true;
     }
     if (arguments.size() >= 2) learnKey(map, arguments[1]->type);

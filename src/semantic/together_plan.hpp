@@ -3,12 +3,16 @@
 #include "../core/diagnostic.hpp"
 #include "../frontend/ast.hpp"
 #include "effects.hpp"
+#include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace kith {
+inline const char* const kMapStart = "_kith_start_";
+
 enum class Merge { Sum, Product, BitAnd, BitOr, BitXor, Max, Min, Append, Text };
 
 struct MergedVariable {
@@ -28,13 +32,32 @@ struct LastValue {
     bool everyRound = false;
 };
 
+struct MapUpdate {
+    enum class Kind { Replace, First, Combine };
+    std::string name;
+    Kind kind = Kind::Replace;
+    Merge merge = Merge::Sum;
+    bool startsNeutral = false;
+    ExprPtr start;
+    std::vector<Expr*> starts;
+    std::vector<std::pair<Stmt*, const Expr*>> required;
+};
+
+struct Overlap {
+    enum class Kind { Same, Holds, Repeats };
+    Kind kind = Kind::Same;
+    std::string first;
+    std::string second;
+};
+
 struct LoopPlan {
     std::string counter;
     std::vector<std::string> captured;
     std::vector<MergedVariable> merged;
     std::vector<GuardedUpdate> guarded;
     std::vector<LastValue> lastValues;
-    std::vector<std::pair<std::string, std::string>> mustDiffer;
+    std::vector<MapUpdate> maps;
+    std::vector<Overlap> overlaps;
     bool waits = false;
     bool light = true;
 };
@@ -60,6 +83,22 @@ private:
         const Expr* width = nullptr;
     };
 
+    struct MapSite {
+        enum class Kind { Replace, Update, Ensure };
+        Kind kind = Kind::Replace;
+        std::string name;
+        const Expr* key = nullptr;
+        const Expr* old = nullptr;
+        Expr* start = nullptr;
+        Stmt* statement = nullptr;
+        Merge merge = Merge::Sum;
+        bool startsNeutral = false;
+        bool ensured = false;
+        int mentions = 0;
+    };
+
+    using IsOld = std::function<bool(const Expr&)>;
+
     void fail(const SourcePos& pos, const char* code, std::string message, std::string hint);
     bool isVariable(const std::string& name) const;
     void collectUsage();
@@ -67,19 +106,38 @@ private:
     void checkJumps(const std::vector<StmtPtr>& statements, int depth);
     void findGuardedUpdates();
     void findMergedVariables();
+    void findMapUpdates();
     void findPrivateVariables();
     void checkCalls();
     void checkContentChanges();
     void checkSlotAccess(const std::string& list);
-    void requireDistinct(const std::string& list);
+    void checkCalleeReads(const std::string& name);
+    void findOverlaps();
+    void checkOverlap(const std::string& name, const Type& type, Overlap::Kind kind);
     void findCaptured();
 
     bool matchGuard(Stmt& statement, GuardedUpdate& update) const;
-    bool matchMerge(const Stmt& statement, Merge& merge) const;
+    bool matchMerge(const Expr& value, ValueType type, const IsOld& isOld, Merge& merge) const;
     bool repeatable(const Expr& expression) const;
     bool unchanging(const Expr& expression) const;
     bool usedOutside(const std::string& name) const;
-    bool mayHold(const Type& type, const Type& list, NameSet& seen) const;
+    bool mayHold(const Type& type, const Type& wanted, NameSet& seen) const;
+
+    bool isSharedMap(const Expr& expression) const;
+    bool matchMapSite(Stmt& statement, MapSite& site) const;
+    bool matchMapPut(const Stmt& statement, MapSite& site) const;
+    bool matchMapGrowth(const Stmt& statement, MapSite& site) const;
+    bool matchMapEnsure(const Stmt& statement, MapSite& site) const;
+    bool matchMapChoice(const Stmt& statement, MapSite& site) const;
+    bool matchMapMerge(const Expr& value, MapSite& site) const;
+    bool isLookupKey(const Expr& check, const MapSite& site) const;
+    bool mayChange(const Expr& key, const Stmt& statement) const;
+    void scanMapSites(const std::vector<StmtPtr>& statements,
+                      std::vector<const MapSite*> ensured);
+    bool steadyStart(const Expr& start, Merge merge) const;
+    bool settleMap(const std::vector<MapSite*>& sites, MapUpdate& update) const;
+    bool settleCombined(const std::vector<MapSite*>& sites, MapUpdate& update) const;
+    void checkMapReads(const std::string& map, const std::vector<MapSite*>& sites);
 
     void readyStatements(const std::vector<StmtPtr>& statements, NameSet& ready);
     void readyStatement(const Stmt& statement, NameSet& ready);
@@ -106,6 +164,8 @@ private:
     NameSet private_;
     NameSet reported_;
     NameSet slotLists_;
+    NameSet collectedMaps_;
+    std::deque<MapSite> mapSites_;
     bool skipsRounds_ = false;
     bool slotShapeKnown_ = false;
     SlotShape slotShape_;

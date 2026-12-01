@@ -103,7 +103,26 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "declare ptr @GetProcessHeap()\n"
         << "declare ptr @HeapAlloc(ptr, i32, i64)\n"
         << "declare ptr @HeapReAlloc(ptr, i32, ptr, i64)\n"
-        << "declare i32 @HeapFree(ptr, i32, ptr)\n";
+        << "declare i32 @HeapFree(ptr, i32, ptr)\n"
+        << R"LLVM(
+@__ImageBase = external global i8
+
+define internal i1 @kith_is_static(ptr %text) {
+entry:
+  %header.slot = getelementptr i8, ptr @__ImageBase, i64 60
+  %header = load i32, ptr %header.slot, align 4
+  %header.at = zext i32 %header to i64
+  %size.offset = add i64 %header.at, 80
+  %size.slot = getelementptr i8, ptr @__ImageBase, i64 %size.offset
+  %size32 = load i32, ptr %size.slot, align 4
+  %size = zext i32 %size32 to i64
+  %at = ptrtoint ptr %text to i64
+  %start = ptrtoint ptr @__ImageBase to i64
+  %offset = sub i64 %at, %start
+  %inside = icmp ult i64 %offset, %size
+  ret i1 %inside
+}
+)LLVM";
     else
         out << "target triple = \"x86_64-pc-linux-gnu\"\n\n"
         << "declare ptr @fopen(ptr, ptr)\n"
@@ -1861,6 +1880,30 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << ", ptr " << needle.operand << ")\n";
                 return {result, ValueType::Integer};
             }
+            if (name == "_kith.release") {
+                Value text = castValue(emitExpression(*expression.arguments[0]),
+                                       ValueType::Pointer);
+                body_ << "  call void @kith_text_free(ptr " << text.operand << ")\n";
+                return {"0", ValueType::Integer};
+            }
+            if (name == "_kith.copy") {
+                Value text = castValue(emitExpression(*expression.arguments[0]),
+                                       ValueType::Pointer);
+                const std::string copy = newValue();
+                body_ << "  " << copy << " = call ptr @kith_text_copy(ptr " << text.operand
+                      << ")\n";
+                return castValue({copy, ValueType::Pointer}, ValueType::Integer);
+            }
+            if (name == "_kith.keep") {
+                const auto slot = static_cast<std::size_t>(
+                    currentFunction_->slots.at(expression.arguments[0]->text));
+                const ValueType type = currentFunction_->slotTypes[slot].kind;
+                Value value = castValue(emitExpression(*expression.arguments[1]), type);
+                if (expression.arguments.size() > 2) emitExpression(*expression.arguments[2]);
+                body_ << "  store " << llvmType(type) << " " << value.operand << ", ptr "
+                      << slotPointer(static_cast<int>(slot)) << ", align 8\n";
+                return value;
+            }
             if (name == "_kith.bits" || name == "_kith.value") {
                 Value value = emitExpression(*expression.arguments[0]);
                 const bool toBits = name == "_kith.bits";
@@ -1910,7 +1953,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << frame.operand << ")\n";
                 return {result, ValueType::Array};
             }
-            if (name == "int") {
+            if (name == "int" || name == "_kith.address") {
                 Value arg = emitExpression(*expression.arguments.front());
                 if (arg.type != ValueType::Float) return castValue(arg, ValueType::Integer);
                 const std::string result = newValue();
@@ -2070,14 +2113,14 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << ", i32 0, ptr " << pointer.operand << ", i64 " << bytes.operand << ")\n";
                 return {resized, ValueType::Pointer};
             }
-            if (name == "memory.free" &&
+            if ((name == "memory.free" || name == "_kith.free") &&
                 expression.arguments.front()->type == ValueType::Array) {
                 Value list = castValue(emitExpression(*expression.arguments.front()),
                                        ValueType::Array);
                 body_ << "  call void @kith_array_free(ptr " << list.operand << ")\n";
                 return {"0", ValueType::Integer};
             }
-            if (name == "memory.free") {
+            if (name == "memory.free" || name == "_kith.free") {
                 Value pointer = castValue(emitExpression(*expression.arguments.front()), ValueType::Pointer);
                 const std::string heap = newValue();
                 const std::string ignored = newValue();
@@ -2240,19 +2283,26 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
 
 LlvmEmitter::Value LlvmEmitter::emitStringValue(const Expr& expression) {
     std::string text;
-    const auto append = [&](const std::string& piece) {
-        if (text.empty()) { text = piece; return; }
+    bool temporary = false;
+    const auto append = [&](const std::string& piece, bool temporaryPiece) {
+        if (text.empty()) {
+            text = piece;
+            temporary = temporaryPiece;
+            return;
+        }
         const std::string joined = newValue();
-        body_ << "  " << joined << " = call ptr @kith_string_concat(ptr " << text
-              << ", ptr " << piece << ")\n";
+        body_ << "  " << joined << " = call ptr @kith_text_append(ptr " << text
+              << ", ptr " << piece << ", i32 " << (temporary ? 1 : 0) + (temporaryPiece ? 2 : 0)
+              << ")\n";
         text = joined;
+        temporary = true;
     };
     for (const auto& part : expression.stringParts) {
-        if (!part.text.empty()) append(stringPointer(part.text));
+        if (!part.text.empty()) append(stringPointer(part.text), false);
         if (!part.expression) continue;
         Value value = emitExpression(*part.expression);
         if (value.type == ValueType::String) {
-            append(value.operand);
+            append(value.operand, false);
             continue;
         }
         const std::string converted = newValue();
@@ -2264,9 +2314,10 @@ LlvmEmitter::Value LlvmEmitter::emitStringValue(const Expr& expression) {
             body_ << "  " << converted << " = call ptr @kith_string_from_int(i64 "
                   << value.operand << ")\n";
         }
-        append(converted);
+        append(converted, true);
     }
-    return {text.empty() ? stringPointer("") : text, ValueType::String};
+    if (!temporary) append(stringPointer(""), false);
+    return {text, ValueType::String};
 }
 
 void LlvmEmitter::emitStringParts(const Expr& expression) {
@@ -4339,6 +4390,52 @@ sign:
   %neg = icmp slt i32 %raw, 0
   %result = select i1 %neg, i64 -1, i64 1
   ret i64 %result
+}
+
+define internal void @kith_text_free(ptr %text) {
+entry:
+  %missing = icmp eq ptr %text, null
+  br i1 %missing, label %done, label %look
+look:
+  %fixed = call i1 @kith_is_static(ptr %text)
+  br i1 %fixed, label %done, label %free
+free:
+  %heap = call ptr @GetProcessHeap()
+  %ignored = call i32 @HeapFree(ptr %heap, i32 0, ptr %text)
+  br label %done
+done:
+  ret void
+}
+
+define internal ptr @kith_text_copy(ptr %text) {
+entry:
+  %fixed = call i1 @kith_is_static(ptr %text)
+  br i1 %fixed, label %same, label %copy
+same:
+  ret ptr %text
+copy:
+  %copied = call ptr @kith_string_concat(ptr %text, ptr @kith_empty_string)
+  ret ptr %copied
+}
+
+define internal ptr @kith_text_append(ptr %text, ptr %piece, i32 %temporary) {
+entry:
+  %joined = call ptr @kith_string_concat(ptr %text, ptr %piece)
+  %text.bit = and i32 %temporary, 1
+  %free.text = icmp ne i32 %text.bit, 0
+  br i1 %free.text, label %first, label %check
+first:
+  call void @kith_text_free(ptr %text)
+  br label %check
+check:
+  %piece.bit = and i32 %temporary, 2
+  %free.piece = icmp ne i32 %piece.bit, 0
+  br i1 %free.piece, label %second, label %done
+second:
+  call void @kith_text_free(ptr %piece)
+  br label %done
+done:
+  ret ptr %joined
 }
 
 define internal ptr @kith_string_concat(ptr %left, ptr %right) {
@@ -7207,6 +7304,20 @@ declare i64 @write(i32, ptr, i64)
 declare i64 @read(i32, ptr, i64)
 declare ptr @malloc(i64)
 declare ptr @realloc(ptr, i64)
+
+@__executable_start = external global i8
+@_end = external global i8
+
+define internal i1 @kith_is_static(ptr %text) {
+entry:
+  %at = ptrtoint ptr %text to i64
+  %start = ptrtoint ptr @__executable_start to i64
+  %end = ptrtoint ptr @_end to i64
+  %after = icmp uge i64 %at, %start
+  %before = icmp ult i64 %at, %end
+  %inside = and i1 %after, %before
+  ret i1 %inside
+}
 declare void @free(ptr)
 declare ptr @getenv(ptr)
 declare i32 @setenv(ptr, ptr, i32)
@@ -7467,6 +7578,7 @@ entry:
   ret i32 %result
 }
 
+)LLVM" R"LLVM(
 define internal i32 @CopyFileA(ptr %from, ptr %to, i32 %fail.if.exists) {
 entry:
   %ok = call i64 @kith_shim_copy(ptr %from, ptr %to)

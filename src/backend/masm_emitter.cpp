@@ -62,6 +62,7 @@ std::string MasmEmitter::emit(const Program& program) {
 
     std::ostringstream result;
     result << "option casemap:none\n"
+           << "EXTERN __ImageBase:BYTE\n"
            << "EXTERN GetStdHandle:PROC\n"
            << "EXTERN WriteFile:PROC\n"
            << "EXTERN GetConsoleMode:PROC\n"
@@ -2153,6 +2154,25 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitDrawCall(function, expression, drawCall.op, depth);
                 break;
             }
+            if (expression.text == "_kith.release" || expression.text == "_kith.copy") {
+                emitExpression(function, *expression.arguments[0], depth);
+                code_ << "    mov rcx, rax\n"
+                      << (expression.text == "_kith.copy" ? "    call kith_text_copy\n"
+                                                          : "    call kith_text_free\n");
+                break;
+            }
+            if (expression.text == "_kith.keep") {
+                emitExpression(function, *expression.arguments[1], depth + 1);
+                if (expression.arguments.size() > 2) {
+                    code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth)
+                          << "], rax\n";
+                    emitExpression(function, *expression.arguments[2], depth + 1);
+                    code_ << "    mov rax, qword ptr [rbp-" << tempOffset(function, depth)
+                          << "]\n";
+                }
+                storeSlot(function.slots.at(expression.arguments[0]->text));
+                break;
+            }
             if (expression.text == "_kith.bits" || expression.text == "_kith.value") {
                 emitExpression(function, *expression.arguments[0], depth);
                 if (expression.arguments[0]->type == ValueType::Float)
@@ -2176,7 +2196,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitAsFloat64(function, *expression.arguments.front(), depth);
                 break;
             }
-            if (expression.text == "int") {
+            if (expression.text == "int" || expression.text == "_kith.address") {
                 emitExpression(function, *expression.arguments.front(), depth);
                 if (expression.arguments.front()->type == ValueType::Float) {
                     const std::string nanLabel = newLabel("int_nan");
@@ -2681,7 +2701,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 code_ << "    mov rdx, rax\n"
                       << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
                       << "    call kith_resize\n";
-            } else if (expression.text == "memory.free") {
+            } else if (expression.text == "memory.free" || expression.text == "_kith.free") {
                 emitExpression(function, *expression.arguments.front(), depth);
                 const bool list = expression.arguments.front()->type == ValueType::Array;
                 code_ << "    mov rcx, rax\n"
@@ -3098,21 +3118,25 @@ void MasmEmitter::emitOutput(const Function& function, const Expr& expression, i
 void MasmEmitter::emitStringValue(const Function& function, const Expr& expression, int depth) {
     const std::string accumulator = "qword ptr [rbp-" + std::to_string(tempOffset(function, depth)) + "]";
     bool started = false;
-    const auto append = [&]() {
+    bool temporary = false;
+    const auto append = [&](bool temporaryPiece) {
         if (!started) {
             code_ << "    mov " << accumulator << ", rax\n";
             started = true;
+            temporary = temporaryPiece;
             return;
         }
         code_ << "    mov rdx, rax\n"
               << "    mov rcx, " << accumulator << "\n"
-              << "    call kith_string_concat\n"
+              << "    mov r8d, " << (temporary ? 1 : 0) + (temporaryPiece ? 2 : 0) << "\n"
+              << "    call kith_text_append\n"
               << "    mov " << accumulator << ", rax\n";
+        temporary = true;
     };
     for (const auto& part : expression.stringParts) {
         if (!part.text.empty()) {
             code_ << "    lea rax, " << addString(part.text) << "\n";
-            append();
+            append(false);
         }
         if (!part.expression) continue;
         emitExpression(function, *part.expression, depth + 1);
@@ -3122,10 +3146,13 @@ void MasmEmitter::emitStringValue(const Function& function, const Expr& expressi
             code_ << "    mov rcx, rax\n"
                   << "    call kith_string_from_int\n";
         }
-        append();
+        append(part.expression->type != ValueType::String);
     }
-    if (started) code_ << "    mov rax, " << accumulator << "\n";
-    else code_ << "    lea rax, kith_empty_string\n";
+    if (!temporary) {
+        code_ << "    lea rax, kith_empty_string\n";
+        append(false);
+    }
+    code_ << "    mov rax, " << accumulator << "\n";
 }
 
 void MasmEmitter::emitString(const Function& function, const Expr& expression, int depth) {
@@ -5628,6 +5655,86 @@ kith_string_compare_done:
     add rsp, 28h
     ret
 kith_string_compare ENDP
+
+kith_is_static PROC
+    lea rax, __ImageBase
+    cmp rcx, rax
+    jb kith_is_static_no
+    mov edx, dword ptr [rax+3Ch]
+    mov edx, dword ptr [rax+rdx+50h]
+    add rax, rdx
+    cmp rcx, rax
+    jae kith_is_static_no
+    mov eax, 1
+    ret
+kith_is_static_no:
+    xor eax, eax
+    ret
+kith_is_static ENDP
+
+kith_text_free PROC
+    push rbx
+    sub rsp, 20h
+    mov rbx, rcx
+    test rcx, rcx
+    jz kith_text_free_done
+    call kith_is_static
+    test eax, eax
+    jnz kith_text_free_done
+    mov rcx, rbx
+    call kith_free
+kith_text_free_done:
+    add rsp, 20h
+    pop rbx
+    ret
+kith_text_free ENDP
+
+kith_text_copy PROC
+    push rbx
+    sub rsp, 20h
+    mov rbx, rcx
+    call kith_is_static
+    test eax, eax
+    mov rax, rbx
+    jnz kith_text_copy_done
+    mov rcx, rbx
+    lea rdx, kith_empty_string
+    call kith_string_concat
+kith_text_copy_done:
+    add rsp, 20h
+    pop rbx
+    ret
+kith_text_copy ENDP
+
+kith_text_append PROC
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    sub rsp, 28h
+    mov rbx, rcx
+    mov rsi, rdx
+    mov edi, r8d
+    call kith_string_concat
+    mov r12, rax
+    test edi, 1
+    jz kith_text_append_piece
+    mov rcx, rbx
+    call kith_text_free
+kith_text_append_piece:
+    test edi, 2
+    jz kith_text_append_done
+    mov rcx, rsi
+    call kith_text_free
+kith_text_append_done:
+    mov rax, r12
+    add rsp, 28h
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+kith_text_append ENDP
 
 kith_string_concat PROC
     push rbx

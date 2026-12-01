@@ -75,6 +75,10 @@ const Expr* implicitResult(const Function& function) {
 }
 }
 
+Reach parameterReach(std::size_t index) {
+    return {oneRoot(ownRoot(index)), oneRoot(insideRoot(index))};
+}
+
 bool isGlobalVariable(const Function& function, const std::string& name) {
     const auto found = function.slots.find(name);
     if (found == function.slots.end()) return false;
@@ -82,10 +86,28 @@ bool isGlobalVariable(const Function& function, const std::string& name) {
     return index < function.slotGlobal.size() && function.slotGlobal[index];
 }
 
-EffectTable::EffectTable(const Program& program)
-    : processModule_(program.modules.count("process") != 0),
+bool Roots::meets(const Roots& other) const {
+    for (const std::size_t root : roots_)
+        if (other.test(root)) return true;
+    return false;
+}
+
+void Roots::remove(const Roots& other) {
+    for (const std::size_t root : other.roots_) roots_.erase(root);
+}
+
+Roots& Roots::operator|=(const Roots& other) {
+    roots_.insert(other.roots_.begin(), other.roots_.end());
+    return *this;
+}
+
+EffectTable::EffectTable(const Program& program, Tracked tracked)
+    : tracked_(tracked), processModule_(program.modules.count("process") != 0),
       drawModule_(program.modules.count("draw") != 0) {
-    for (const auto& function : program.functions) functions_[function.name] = &function;
+    for (const auto& function : program.functions) {
+        functions_[function.name] = &function;
+        effects_[function.name] = {};
+    }
     bool changed = true;
     while (changed) {
         changed = false;
@@ -130,8 +152,35 @@ bool EffectTable::waitingBuiltin(const Expr& call) const {
     return waiting.count(call.text) != 0;
 }
 
+bool EffectTable::tracks(const Type& type) const {
+    return isContainer(type) ||
+        (type == ValueType::String && tracked_ == Tracked::EverythingInMemory);
+}
+
+bool EffectTable::onlyReads(const Expr& call) const {
+    static const NameSet reading = {"array", "array.slice", "array.pop", "array.push",
+                                    "array.concat", "compiler.black_box", "memory.read_string",
+                                    "sleep", "_kith.keep", "_kith.together",
+                                    "_kith.free", "_kith.address"};
+    if (reading.count(call.text) || isArrayAccess(call, "read") || isArrayAccess(call, "write") ||
+        call.type == ValueType::Struct)
+        return true;
+    for (const char* group : {"output.", "string.", "file.", "net.", "os.", "env.", "sys.",
+                              "time.", "math.", "map.", "rand."})
+        if (call.text.rfind(group, 0) == 0) return true;
+    return false;
+}
+
+const Effects* EffectTable::calledEffects(const Expr& call,
+                                          std::vector<const Expr*>& arguments) const {
+    const bool together = call.text == "_kith.together";
+    for (std::size_t i = together ? 1 : 0; i < call.arguments.size(); ++i)
+        arguments.push_back(call.arguments[i].get());
+    return effects(together ? call.arguments.front()->text : call.text);
+}
+
 Reach EffectTable::reachOf(const RootScope& scope, const Expr& expression) const {
-    if (!isContainer(expression.type)) return {};
+    if (!tracks(expression.type)) return {};
     switch (expression.kind) {
         case Expr::Kind::Name: {
             const auto found = scope.names.find(expression.text);
@@ -149,9 +198,16 @@ Reach EffectTable::reachOf(const RootScope& scope, const Expr& expression) const
 }
 
 Reach EffectTable::reachOfCall(const RootScope& scope, const Expr& call) const {
-    if (const Effects* callee = effects(call.text))
-        return {throughCall(scope, call, callee->returns.self),
-                throughCall(scope, call, callee->returns.inside)};
+    if (call.text == "_kith.keep") return reachOf(scope, *call.arguments.front());
+    std::vector<const Expr*> passed;
+    const Effects* task = call.text == "_kith.together" ? calledEffects(call, passed) : nullptr;
+    if (task) return {{}, throughArguments(scope, passed, task->stores)};
+    if (const Effects* callee = effects(call.text)) {
+        std::vector<const Expr*> arguments;
+        calledEffects(call, arguments);
+        return {throughArguments(scope, arguments, callee->returns.self),
+                throughArguments(scope, arguments, callee->returns.inside)};
+    }
 
     Reach result;
     const auto argument = [&](std::size_t index) {
@@ -167,43 +223,83 @@ Reach EffectTable::reachOfCall(const RootScope& scope, const Expr& call) const {
         result.inside |= argument(2).inside;
         return result;
     }
-    if (call.text == "array.slice" || call.text == "map.values") {
+    if (call.text == "array.slice" || call.text == "map.values" || call.text == "map.keys") {
         result.inside = argument(0).inside;
         return result;
     }
+    const bool builds = call.kind == Expr::Kind::ArrayLiteral || call.text == "map.new" ||
+        call.text.find('.') == std::string::npos;
+    if (!builds || call.type == ValueType::String) return result;
     for (std::size_t i = 0; i < call.arguments.size(); ++i) result.inside |= argument(i).all();
     return result;
 }
 
-Roots EffectTable::throughCall(const RootScope& scope, const Expr& call,
-                               const Roots& roots) const {
+Roots EffectTable::throughArguments(const RootScope& scope,
+                                    const std::vector<const Expr*>& arguments,
+                                    const Roots& roots) const {
     Roots result;
+    if (roots.none()) return result;
     if (roots.test(kSharedRoot)) result.set(kSharedRoot);
-    for (std::size_t i = 0; i < call.arguments.size(); ++i) {
-        const Reach argument = reachOf(scope, *call.arguments[i]);
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const Reach argument = reachOf(scope, *arguments[i]);
         if (roots.test(ownRoot(i))) result |= argument.self;
         if (roots.test(insideRoot(i))) result |= partOf(scope, argument).self;
     }
     return result;
 }
 
+Roots EffectTable::storedByCall(const RootScope& scope, const Expr& call) const {
+    std::vector<const Expr*> arguments;
+    if (const Effects* callee = calledEffects(call, arguments))
+        return throughArguments(scope, arguments, callee->stores);
+    Roots result;
+    if (call.text == "array.push" && arguments.size() == 2)
+        return reachOf(scope, *arguments[1]).all();
+    if (call.text == "array.concat" && arguments.size() == 2)
+        return reachOf(scope, *arguments[1]).inside;
+    if (isArrayAccess(call, "write") && arguments.size() == 3)
+        return reachOf(scope, *arguments[2]).all();
+    if (tracked_ == Tracked::EverythingInMemory && !onlyReads(call))
+        for (const Expr* argument : arguments) result |= reachOf(scope, *argument).all();
+    return result;
+}
+
 Roots EffectTable::storedBy(const RootScope& scope, const Stmt& statement) const {
     Roots result;
-    if (statement.target && statement.expression)
+    const bool global = tracked_ == Tracked::EverythingInMemory && isPlainAssign(statement) &&
+        !scope.names.count(statement.name);
+    if (statement.expression && (statement.target || global))
         result |= reachOf(scope, *statement.expression).all();
     visitOwnExpressions(statement, [&](const Expr& expression) {
+        if (expression.kind == Expr::Kind::Call) result |= storedByCall(scope, expression);
+    });
+    return result;
+}
+
+Roots EffectTable::receivedBy(const RootScope& scope, const Stmt& statement) const {
+    Roots result;
+    if (statement.target && statement.target->left && tracks(statement.expression->type))
+        result |= reachOf(scope, *statement.target->left).self;
+    visitOwnExpressions(statement, [&](const Expr& expression) {
         if (expression.kind != Expr::Kind::Call) return;
-        if (const Effects* callee = effects(expression.text)) {
-            result |= throughCall(scope, expression, callee->stores);
-        } else if (expression.text == "array.push" && expression.arguments.size() == 2) {
-            result |= reachOf(scope, *expression.arguments[1]).all();
-        } else if (expression.text == "array.concat" && expression.arguments.size() == 2) {
-            result |= reachOf(scope, *expression.arguments[1]).inside;
-        } else if (isArrayAccess(expression, "write") && expression.arguments.size() == 3) {
-            result |= reachOf(scope, *expression.arguments[2]).all();
+        std::vector<const Expr*> arguments;
+        if (const Effects* callee = calledEffects(expression, arguments)) {
+            result |= throughArguments(scope, arguments, callee->receives);
+        } else if (isArrayGrowth(expression) || isArrayAccess(expression, "write")) {
+            result |= reachOf(scope, *arguments.front()).self;
         }
     });
     return result;
+}
+
+bool EffectTable::assign(RootScope& scope, const std::string& name, const Expr& value) const {
+    const auto found = scope.names.find(name);
+    if (found == scope.names.end()) return false;
+    const Reach reach = reachOf(scope, value);
+    const Reach merged{found->second.self | reach.self, found->second.inside | reach.inside};
+    if (merged == found->second) return false;
+    found->second = merged;
+    return true;
 }
 
 void EffectTable::settleRoots(RootScope& scope, const std::vector<StmtPtr>& statements) const {
@@ -212,16 +308,16 @@ void EffectTable::settleRoots(RootScope& scope, const std::vector<StmtPtr>& stat
         changed = false;
         visitStatements(statements, [&](const Stmt& statement) {
             const Roots stored = scope.stored | storedBy(scope, statement);
-            changed = changed || stored != scope.stored;
+            changed = changed || !(stored == scope.stored);
             scope.stored = stored;
-            if (!isPlainAssign(statement) || !statement.expression) return;
-            const auto found = scope.names.find(statement.name);
-            if (found == scope.names.end()) return;
-            const Reach value = reachOf(scope, *statement.expression);
-            const Reach merged{found->second.self | value.self,
-                               found->second.inside | value.inside};
-            changed = changed || !(merged == found->second);
-            found->second = merged;
+            visitOwnExpressions(statement, [&](const Expr& expression) {
+                if (expression.kind == Expr::Kind::Call && expression.text == "_kith.keep" &&
+                    assign(scope, expression.arguments[0]->text, *expression.arguments[1]))
+                    changed = true;
+            });
+            if (isPlainAssign(statement) && statement.expression &&
+                assign(scope, statement.name, *statement.expression))
+                changed = true;
         });
     }
 }
@@ -233,15 +329,15 @@ void EffectTable::addCallChanges(const RootScope& scope, const Expr& call,
         changes.push_back({call.pos, &container, nullptr, {}, reachOf(scope, container).self});
         return;
     }
-    const Effects* callee = effects(call.text);
+    std::vector<const Expr*> arguments;
+    const Effects* callee = calledEffects(call, arguments);
     if (!callee) return;
-    for (std::size_t i = 0; i < call.arguments.size(); ++i) {
-        const Expr& container = *call.arguments[i];
-        const Reach argument = reachOf(scope, container);
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const Reach argument = reachOf(scope, *arguments[i]);
         Roots roots;
         if (callee->changes.test(ownRoot(i))) roots |= argument.self;
         if (callee->changes.test(insideRoot(i))) roots |= partOf(scope, argument).self;
-        if (roots.any()) changes.push_back({call.pos, &container, nullptr, call.text, roots});
+        if (roots.any()) changes.push_back({call.pos, arguments[i], nullptr, call.text, roots});
     }
     if (callee->changes.test(kSharedRoot))
         changes.push_back({call.pos, nullptr, nullptr, call.text, oneRoot(kSharedRoot)});
@@ -270,18 +366,19 @@ Effects EffectTable::scan(const Function& function) const {
     for (const auto& name : function.slotNames)
         if (!isGlobalVariable(function, name)) scope.names[name] = {};
     for (std::size_t i = 0; i < function.parameters.size(); ++i)
-        scope.names[function.parameters[i]] = {oneRoot(ownRoot(i)), oneRoot(insideRoot(i))};
+        scope.names[function.parameters[i]] = parameterReach(i);
     settleRoots(scope, function.body);
     result.stores = scope.stored;
 
     const auto returned = [&](const Expr& value) {
         const Reach reach = reachOf(scope, value);
         result.returns.self |= reach.self;
-        if (isContainer(value.type)) result.returns.inside |= reach.inside | scope.stored;
+        if (tracks(value.type)) result.returns.inside |= reach.inside | scope.stored;
     };
     for (const auto& change : contentChanges(scope, function.body)) result.changes |= change.roots;
 
     visitStatements(function.body, [&](const Stmt& statement) {
+        result.receives |= receivedBy(scope, statement);
         if (isPlainAssign(statement) && isGlobalVariable(function, statement.name))
             result.writesGlobals.insert(statement.name);
         if (statement.kind == Stmt::Kind::Return && statement.expression)

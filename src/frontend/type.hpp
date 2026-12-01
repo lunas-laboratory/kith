@@ -52,6 +52,12 @@ inline Type listType(const Type& element = {}) {
     return type;
 }
 
+inline Type listSharing(TypeCellPtr element) {
+    Type type(ValueType::Array);
+    type.element = std::move(element);
+    return type;
+}
+
 inline Type mapType() {
     Type type(ValueType::Map);
     type.key = std::make_shared<TypeCell>();

@@ -59,9 +59,11 @@ bool LoopPlanner::plan(LoopPlan& result) {
     checkJumps(loop_.body, 0);
     findGuardedUpdates();
     findMergedVariables();
+    findMapUpdates();
     findPrivateVariables();
     checkCalls();
     checkContentChanges();
+    findOverlaps();
     findCaptured();
     if (failed_) return false;
     result = std::move(plan_);
@@ -214,23 +216,20 @@ void LoopPlanner::findGuardedUpdates() {
     }
 }
 
-bool LoopPlanner::matchMerge(const Stmt& statement, Merge& merge) const {
-    const std::string& name = statement.name;
-    const Expr& value = *statement.expression;
-    const ValueType variable = variableType(function_, name);
-
+bool LoopPlanner::matchMerge(const Expr& value, ValueType type, const IsOld& isOld,
+                             Merge& merge) const {
     if (value.kind == Expr::Kind::Call && value.arguments.size() == 2) {
-        const bool first = isName(*value.arguments[0], name);
-        const bool second = isName(*value.arguments[1], name);
-        if (variable == ValueType::Array && first && value.text == "array.push") {
+        const bool first = isOld(*value.arguments[0]);
+        const bool second = !first && isOld(*value.arguments[1]);
+        if (type == ValueType::Array && first && value.text == "array.push") {
             merge = Merge::Append;
             return true;
         }
-        if (variable == ValueType::Array && first && value.text == "array.concat") {
+        if (type == ValueType::Array && first && value.text == "array.concat") {
             merge = Merge::Append;
             return true;
         }
-        if (variable == ValueType::String && first && value.text == "string.concat") {
+        if (type == ValueType::String && first && value.text == "string.concat") {
             merge = Merge::Text;
             return true;
         }
@@ -241,8 +240,7 @@ bool LoopPlanner::matchMerge(const Stmt& statement, Merge& merge) const {
         return false;
     }
 
-    const bool number = isNumber(variable);
-    if (value.kind != Expr::Kind::Binary || !number) return false;
+    if (value.kind != Expr::Kind::Binary || !isNumber(type)) return false;
     struct Form {
         const char* first;
         const char* second;
@@ -255,8 +253,8 @@ bool LoopPlanner::matchMerge(const Stmt& statement, Merge& merge) const {
     for (const Form& form : forms) {
         if (value.text != form.first && value.text != form.second) continue;
         const Expr* leftmost = leftmostOperand(value, form.first, form.second);
-        const bool onRight = value.text == form.first && isName(*value.right, name);
-        if (!(leftmost && isName(*leftmost, name)) && !onRight) return false;
+        const bool onLeft = leftmost && isOld(*leftmost);
+        if (!onLeft && !(value.text == form.first && isOld(*value.right))) return false;
         merge = form.merge;
         return true;
     }
@@ -273,8 +271,10 @@ void LoopPlanner::findMergedVariables() {
     std::map<std::string, Sites> found;
     visitStatements(loop_.body, [&](const Stmt& statement) {
         Merge merge = Merge::Sum;
+        const auto isOld = [&](const Expr& part) { return isName(part, statement.name); };
         if (!isPlainAssign(statement) || combined_.count(statement.name) ||
-            !matchMerge(statement, merge))
+            !matchMerge(*statement.expression, variableType(function_, statement.name), isOld,
+                        merge))
             return;
         Sites& sites = found[statement.name];
         if (sites.count++ == 0) sites.merge = merge;
@@ -448,10 +448,13 @@ void LoopPlanner::checkContentChanges() {
     scope.function = &function_;
     for (const auto& name : private_) scope.names[name] = {};
     for (const auto& variable : plan_.merged) scope.names[variable.name] = {};
+    for (const auto& map : collectedMaps_) scope.names[map] = {};
+    std::set<const Expr*> collected;
+    for (const auto& site : mapSites_) collected.insert(site.old);
     effects_.settleRoots(scope, loop_.body);
 
     for (const auto& change : effects_.contentChanges(scope, loop_.body)) {
-        if (change.roots.none()) continue;
+        if (change.roots.none() || collected.count(change.container)) continue;
         const Expr* target = change.assignment ? change.assignment->target.get() : nullptr;
         const bool ownSlot = target && target->kind == Expr::Kind::Index &&
             change.container->type == ValueType::Array &&
@@ -472,7 +475,6 @@ void LoopPlanner::checkContentChanges() {
         }
     }
     for (const auto& list : slotLists_) checkSlotAccess(list);
-    for (const auto& list : slotLists_) requireDistinct(list);
 }
 
 bool LoopPlanner::unchanging(const Expr& expression) const {
@@ -562,14 +564,18 @@ void LoopPlanner::checkSlotAccess(const std::string& list) {
     slotShapeKnown_ = false;
     std::vector<const Stmt*> loops;
     checkSlotStatements(list, loop_.body, loops);
+    checkCalleeReads(list);
+}
+
+void LoopPlanner::checkCalleeReads(const std::string& name) {
     visitAllExpressions(loop_.body, [&](const Expr& expression) {
         if (expression.kind != Expr::Kind::Call) return;
         const Effects* callee = effects_.effects(expression.text);
-        if (callee && callee->readsGlobals.count(list) && isGlobalVariable(function_, list) &&
-            reported_.insert(list).second)
+        if (callee && callee->readsGlobals.count(name) && isGlobalVariable(function_, name) &&
+            reported_.insert(name).second)
             fail(expression.pos, "K263",
-                 "'" + expression.text + "' reads '" + list + "' while this loop is filling it.",
-                 "Fill a different list, or pass the values " + expression.text +
+                 "'" + expression.text + "' reads '" + name + "' while this loop is filling it.",
+                 "Fill a different list or map, or pass the values " + expression.text +
                      " needs as parameters.");
     });
 }
@@ -639,10 +645,9 @@ void LoopPlanner::checkSlotExpression(const std::string& list, const Expr& expre
         if (part.expression) checkSlotExpression(list, *part.expression, loops);
 }
 
-bool LoopPlanner::mayHold(const Type& type, const Type& list, NameSet& seen) const {
+bool LoopPlanner::mayHold(const Type& type, const Type& wanted, NameSet& seen) const {
     const auto found = [&](const Type& part) {
-        return (part == ValueType::Array && sameContents(part, list)) ||
-            mayHold(part, list, seen);
+        return (part == wanted && sameContents(part, wanted)) || mayHold(part, wanted, seen);
     };
     if (type == ValueType::Array || type == ValueType::Map) return found(type.elementType());
     if (type != ValueType::Struct || !seen.insert(type.structName).second) return false;
@@ -654,27 +659,44 @@ bool LoopPlanner::mayHold(const Type& type, const Type& list, NameSet& seen) con
     return false;
 }
 
-void LoopPlanner::requireDistinct(const std::string& list) {
-    NameSet others;
-    for (const auto& [name, usage] : usage_)
-        if (usage.writes == 0) others.insert(name);
+void LoopPlanner::findOverlaps() {
+    for (const auto& list : slotLists_)
+        checkOverlap(list, variableType(function_, list), Overlap::Kind::Same);
+    for (const auto& variable : plan_.merged)
+        if (variable.merge == Merge::Append)
+            checkOverlap(variable.name, variableType(function_, variable.name),
+                         Overlap::Kind::Same);
+    for (const auto& map : plan_.maps) {
+        const Type type = variableType(function_, map.name);
+        checkOverlap(map.name, type, Overlap::Kind::Same);
+        if (map.kind != MapUpdate::Kind::Combine || map.merge != Merge::Append) continue;
+        plan_.overlaps.push_back({Overlap::Kind::Repeats, map.name, {}});
+        checkOverlap(map.name, type.elementType(), Overlap::Kind::Holds);
+    }
+}
 
-    const Type filled = variableType(function_, list);
-    const auto check = [&](const Function& source, const std::string& name) {
-        if (name == list) return;
-        const Type variable = variableType(source, name);
+void LoopPlanner::checkOverlap(const std::string& name, const Type& type, Overlap::Kind kind) {
+    NameSet others;
+    for (const auto& [other, usage] : usage_)
+        if (usage.writes == 0) others.insert(other);
+    for (const auto& variable : plan_.merged)
+        if (variable.merge == Merge::Append) others.insert(variable.name);
+
+    const auto check = [&](const Function& source, const std::string& other) {
+        if (other == name || startsWith(other, kMapStart)) return;
+        const Type known = variableType(source, other);
         NameSet seen;
-        if (mayHold(variable, filled, seen)) {
-            if (reported_.insert(name).second)
+        if (mayHold(known, type, seen)) {
+            if (reported_.insert(other).second)
                 fail(loop_.pos, "K262",
-                     "'" + name + "' holds other lists, and one of them could be '" + list +
+                     "'" + other + "' holds lists or maps that could also be part of '" + name +
                          "', which this loop is filling.",
                      "Store the parts you need in plain variables before the loop.");
-        } else if (variable == ValueType::Array && sameContents(variable, filled)) {
-            plan_.mustDiffer.push_back({list, name});
+        } else if (known == type && sameContents(known, type)) {
+            plan_.overlaps.push_back({kind, name, other});
         }
     };
-    for (const auto& name : others) check(function_, name);
+    for (const auto& other : others) check(function_, other);
 
     const Function* script = nullptr;
     for (const auto& function : program_.functions)
@@ -684,14 +706,15 @@ void LoopPlanner::requireDistinct(const std::string& list) {
         if (expression.kind != Expr::Kind::Call) return;
         const Effects* callee = effects_.effects(expression.text);
         if (!callee) return;
-        for (const auto& name : callee->readsGlobals)
-            if (others.insert(name).second) check(*script, name);
+        for (const auto& other : callee->readsGlobals)
+            if (others.insert(other).second) check(*script, other);
     });
 }
 
 void LoopPlanner::findCaptured() {
     for (const auto& [name, usage] : usage_)
-        if (usage.reads > 0 && usage.writes == 0 && name != plan_.counter)
+        if (usage.reads > 0 && usage.writes == 0 && name != plan_.counter &&
+            !collectedMaps_.count(name))
             plan_.captured.push_back(name);
 }
 }

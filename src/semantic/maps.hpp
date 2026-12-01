@@ -6,4 +6,5 @@
 namespace kith {
 void addMapRuntime(Program& program, Diagnostics& diagnostics);
 void lowerMaps(Program& program);
+ExprPtr mapValueBits(ExprPtr value, ValueType stored);
 }

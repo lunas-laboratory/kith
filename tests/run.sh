@@ -68,7 +68,8 @@ run_case nested "grid: 81 40 3" "words: bc" "matrix: 1.000000000 0.500000000" "a
     "values: 1.000000000 1.500000000 2.000000000" "deep: 84" "parts: 2 4 9 4 2" "step0 step1" "together: 3781 roll499 500 25747"
 run_case memory "write: 1111" "read: 77 5 4464 44 77" "floats: 1 1.500000000 1 2.000000000" "find: 1 0" "module: 1 listed: 1" "invalid: 0 0 0" "close: 1 0" "protect: 4 2 4"
 run_case passing "first: ada linus" "sum: 3.500000000" "point: 42 210" "labels: n0-n1-n2"
-run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3"
+run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3" \
+    "maps: 996 997 999001 1000002 668 <2581" "one list: 601 1 135450"
 
 single="$out/together_single.kth"
 sed 's/ together {/ {/' "$root/tests/cases/together.kth" >"$single"
@@ -155,7 +156,7 @@ check_diagnostic K264 'func ask() {\n    return input.line()\n}\nfor i = 0 to 9 
 check_diagnostic K265 'for i = 0 to 2.5 together {\n    output.line(i)\n}\n'
 check_diagnostic K266 'for i = 0 to 9 together {\n    i = 3\n}\n'
 check_diagnostic K267 'func first(l) {\n    return l[0]\n}\noutput.line(first([1]))\noutput.line(first(["a"]))\n'
-check_diagnostic K262 'm = {}\nfor i = 0 to 9 together {\n    m[i] = i\n}\n'
+check_diagnostic K262 'm = {}\nfor i = 0 to 9 together {\n    m[0] = i\n    m[1] = m.get(1, 0) + 1\n}\n'
 check_diagnostic K268 'm = {"a": 1}\nm[5] = 2\n'
 check_diagnostic K269 'x = 5\ny = x.has(3)\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'

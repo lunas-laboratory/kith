@@ -299,6 +299,7 @@ loop in these forms:
 | `if score > best { best = score  winner = name }` | best value and what belongs to it; ties pick the same round as a normal loop |
 | `list = array.push(list, x)`, `array.concat`, `string.concat` | collected **in loop order** |
 | `last = x` | value of the last round that sets it |
+| changes to a map, see [Maps in together loops](#maps-in-together-loops) | combined for each key |
 | `list[i] = x` | each round fills its own slot |
 | `grid[y * width + x] = v` inside `for x = 0 to width` | each round fills its own row |
 
@@ -325,6 +326,52 @@ long as the loop uses one such pattern for that list.
 Output keeps its order as well. Text printed by a round appears in loop
 order, never mixed with text from another round.
 
+### Maps in together loops
+
+Rounds can count, group and collect into a shared map. Each worker builds
+its own map, and Kith combines them after the loop. Values and the order of
+the keys are the same as in a normal loop:
+
+~~~kith
+counts = {}
+groups = {}
+for word in ["tea", "cake", "tea", "corn"] together {
+    counts[word] = counts.get(word, 0) + 1
+
+    letter = string.slice(word, 0, 1)
+    if !groups.has(letter) {
+        groups[letter] = []
+    }
+    array.push(groups[letter], word)
+}
+output.line("{counts["tea"]} {groups["c"].length}")
+~~~
+
+| Form | Result |
+|------|--------|
+| `m[key] = x` | the last round that sets the key wins |
+| `if !m.has(key) { m[key] = x }` | the first round that sets the key wins |
+| `m[key] = m.get(key, 0) + x` | combined for each key |
+| `if !m.has(key) { m[key] = 0 }`, then `m[key] += x` | the same |
+| `if m.has(key) { m[key] += x } else { m[key] = x }` | the same |
+| `m[key] += x` | combined for keys that already exist; a missing key stops the program |
+| `array.push(m[key], x)`, `array.concat`, `string.concat` | collected in loop order for each key |
+
+In the combined forms, `-`, `*`, `&`, `|`, `^`, `math.max` and `math.min`
+work like `+`. The `if`/`else` form does not support `-`.
+
+Use one operation and one start value for each map. The start value must not
+change during the loop. In the forms that name the key more than once, the
+key may only use variables, fields, operators and the `string.*` and
+`math.*` functions; store other keys in a variable first. With
+`if !m.has(key) { m[key] = x }` alone, `x` follows the same rule and cannot
+divide whole numbers or read a map entry. Anything else that uses the map in
+the loop is rejected (K260, K262, K263).
+
+Combining happens on one core. These loops help most when each round does
+real work. If a round does little besides updating the map or its lists, a
+normal loop can be faster, above all when most keys are new.
+
 ### What is rejected
 
 The checks follow every function the loop calls, however deep.
@@ -339,8 +386,10 @@ The checks follow every function the loop calls, however deep.
 | K265 | the start or end is not a whole number |
 | K266 | the loop changes its own counter |
 
-If two lists in a loop turn out to be the same list when it starts, the loop
-runs one round at a time, so the result is still right.
+Two names can refer to the same list or map. If that could change the
+result, Kith checks when the loop starts and, if needed, runs it as a normal
+loop, so the result is still right. When the second name is inside other
+data, the loop is rejected instead (K262).
 
 ### Workers
 
@@ -380,9 +429,6 @@ A `together` loop inside another one uses the worker it is already on.
   worked out once, before the loop.
 - **Raw memory** (`memory.*` and process memory) is not checked, as
   everywhere in Kith.
-- **A second name for a list that is being collected:** after `other = list`,
-  a loop that pushes to `list` only shows the new items in `other` once the
-  loop is done.
 - If the program crashes inside the loop, output that was still waiting for
   its turn is lost.
 
@@ -532,7 +578,8 @@ calls also work on a map inside other data, such as
 `map` cannot use them, because those names belong to built-ins.
 
 Assigning a map, storing it or passing it to a function shares the same map.
-In a `together` loop, rounds may read a shared map but not change it (K262).
+A `together` loop can read a shared map, or change it in the forms listed
+under [Maps in together loops](#maps-in-together-loops).
 A whole map cannot be printed or passed to most built-ins (K268).
 
 ## Structs
@@ -1310,6 +1357,41 @@ other caller. Processes that forbid the requested access, such as most protected
 anti-cheat clients, refuse `open` outright and the handle comes back as `0`.
 
 ## Memory
+
+### Automatic freeing
+
+Kith frees text, lists, maps and structs for you. The compiler works out
+where a value is needed for the last time and frees it when its variable
+gets a new value or the function ends. There is no garbage collector, so
+programs never pause for it:
+
+~~~kith
+func label(number) {
+    name = string.upper("item {number}")
+    return "<{name}>"
+}
+
+total = 0
+for i = 0 to 1000000 {
+    total += label(i).length
+}
+output.line("{total}")
+~~~
+
+This also works for data inside other data, such as lists of lists and
+trees, and in `together` loops. When Kith is not sure that a value is no
+longer needed, it keeps the value until the program ends. This includes:
+
+- top-level variables that functions use;
+- items that are replaced or removed, such as with `list[0] = x`,
+  `pet.name = x`, `array.pop` or `m.remove(key)`, and the text keys of
+  removed entries;
+- values that may be stored in more than one place.
+
+`memory.free(x)` still works. Kith then leaves freeing that value to you.
+Memory from `memory.alloc` is never freed automatically.
+
+### Raw memory
 
 ~~~kith
 buffer = memory.allocate(64)

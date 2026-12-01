@@ -44,6 +44,9 @@ night with more random programs. They need Python 3 and run locally too:
 | `python3 tests/ci/fuzz_maps.py 1 50` | random map programs against Python (first seed, count) |
 | `python3 tests/ci/fuzz_nested.py 1 50` | random lists, maps and structs inside each other against Python |
 | `python3 tests/ci/fuzz_together.py 1 50` | random `together` loops against the same loops without it |
+| `python3 tests/ci/fuzz_memory.py 1 50 --sanitize` | automatic freeing in random programs against Python; `--sanitize` adds AddressSanitizer (Linux, clang) |
+| `python3 tests/ci/fuzz_broken.py 1 500` | damaged programs never freeze or crash the compiler (10 seconds each; 1 GB on Linux) |
+| `python3 tests/ci/memory_use.py` | programs that make millions of values stay below 24 MB |
 | `python3 tests/ci/races.py 10` | races between workers, with ThreadSanitizer (Linux, clang) |
 | `python3 tests/ci/assembly.py file.asm` | saved registers and stack alignment in every routine (`--emit-asm`) |
 | `python3 tests/ci/source.py` | no comments, matching source lists, text block sizes, no private files |
