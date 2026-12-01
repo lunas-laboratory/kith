@@ -217,8 +217,12 @@ StructDef Parser::parseStruct() {
     consume(TokenKind::LeftBrace, "Expected { to start the struct body.");
     skipNewlines();
     while (!check(TokenKind::RightBrace) && !check(TokenKind::End)) {
-        definition.fields.push_back(
-            consume(TokenKind::Identifier, "Expected a field name inside the struct.").text);
+        if (check(TokenKind::Identifier)) {
+            definition.fields.push_back(tokens_[current_++].text);
+        } else {
+            consume(TokenKind::Identifier, "Expected a field name inside the struct.");
+            recoverStatement();
+        }
         skipNewlines();
         match(TokenKind::Comma);
         skipNewlines();

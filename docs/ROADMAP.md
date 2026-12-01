@@ -13,8 +13,8 @@
 - Unsigned and sized integer types (`u8`, `i32`, ...) for packed data.
 - Function values and methods on structs.
 - Pointer types and a clearer memory model.
-- Automatic memory freeing.
-- Combining maps in `together` loops.
+- Free more values automatically: replaced and removed items, and top-level
+  variables used by functions.
 - Packages and visibility on top of `#use "file.kth"`.
 
 ## Backend

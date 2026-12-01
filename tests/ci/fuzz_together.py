@@ -11,8 +11,25 @@ SAFE = [
 ]
 UNSAFE = [
     "s += s", "last = last + {}", "sl[i + 1] = {}", "bump({})", "li = array.push(li, s)",
+    "lookup.remove({} & 7)", "s += counts.get(3, 1)", "counts[{} & 7] = counts.get(1, 5) + 1",
     "touch(sl, {})", "other[i] = sl[i] + {}", "dup[i] = other[i + 1] + {}", "lookup[i] = {}",
 ]
+MAPS = {
+    "counts": ["counts[{} & 15] = counts.get({} & 15, 5) + i",
+               "counts[{} & 15] = counts.get({} & 15, 5) - {}"],
+    "highest": ["highest[{} & 15] = math.max(highest.get({} & 15, 5), {})"],
+    "latest": ["latest[{} & 31] = {}", 'latest[{} % 9] = i'],
+    "earliest": ["if !earliest.has({} & 15) {\n    earliest[{} & 15] = {}\n}"],
+    "known": ["known[{} & 1] += {}"],
+    "words": ['words["w{{} & 7}"] = words.get("w{{} & 7}", 0) + 1'],
+    "ensured": ["if !ensured.has({} & 7) {\n    ensured[{} & 7] = 3\n}\n"
+                "ensured[{} & 7] ^= {}"],
+    "chosen": ["if chosen.has({} & 7) {\n    chosen[{} & 7] += i\n} else {\n"
+               "    chosen[{} & 7] = i\n}"],
+    "groups": ["if !groups.has({} & 7) {\n    groups[{} & 7] = []\n}\n"
+               "array.push(groups[{} & 7], {})"],
+    "filled": ["array.push(filled[{} & 1], {})", "filled[{} & 1] = array.push(filled[{} & 1], i)"],
+}
 REJECTED = {"K260", "K261", "K262", "K263"}
 
 HEADER = """func helper(n) {
@@ -47,6 +64,15 @@ hf = 0
 c = 9
 base = 3
 lookup = {1: 10, 2: 20, 5: 50}
+counts = {3: 100}
+highest = {2: 9}
+latest = {4: 1}
+earliest = {6: 2}
+known = {0: 1, 1: 2}
+words = {"w1": 1}
+ensured = {1: 1}
+chosen = {2: 2}
+groups = {5: [1, 2]}
 """
 
 FOOTER = """z = 0
@@ -64,6 +90,24 @@ for v in rows {
 }
 for v in other {
     z = z * 31 + v
+}
+for numbers in [counts, highest, latest, earliest, known, ensured, chosen] {
+    for key in numbers {
+        z = z * 31 + key * 7 + numbers[key]
+    }
+}
+for key in groups {
+    for v in groups[key] {
+        z = z * 31 + key * 7 + v
+    }
+}
+for key in filled {
+    for v in filled[key] {
+        z = z * 31 + key * 7 + v
+    }
+}
+for word in words {
+    z = z * 31 + string.hash(word) + words[word]
 }
 output.line("{s} {pr} {bo} {bx} {hi} {lo} {bg} {wh} {last} {tmp} {hf} {c} {li.length} {z}")
 """
@@ -97,10 +141,22 @@ class Generator:
             return f'{pad}output.line("i {{i}} {{{self.value(names)}}}")'
         if kind < 0.36:
             return f"{pad}if i % 7 == 3 {{\n{pad}    continue\n{pad}}}"
+        if kind < 0.5:
+            return self.map_statement(names, pad)
         forms = UNSAFE if self.choose.random() < 0.1 else SAFE
         if "c" in names and self.choose.random() < 0.3:
             forms = ["rows[i * 4 + c] = {}"]
         return pad + self.choose.choice(forms).replace("{}", self.value(names))
+
+    def map_statement(self, names, pad):
+        name = self.choose.choice(list(MAPS))
+        form = self.choose.choice(MAPS[name])
+        key = self.value(names)
+        value = self.value(names)
+        for mask in ("& 15", "& 31", "& 7", "& 1", "% 9"):
+            form = form.replace("{} " + mask, f"({key}) {mask}")
+        lines = form.replace("{}", value).split("\n")
+        return "\n".join(pad + line for line in lines)
 
     def program(self):
         rounds = self.choose.choice([1, 7, 60, 300, 1500])
@@ -110,6 +166,13 @@ class Generator:
                  f"    inp[q] = (q * 7919) % 101\n}}\nsl = array({rounds} + 4)\n"
                  f"sh = array({rounds} + 4)\nrows = array({rounds} * 4 + 4)\n"
                  f"other = array({rounds} + 4, 2)\ndup = other\nbump(0)\ntouch(sl, 0)\n")
+        first = "[1]"
+        second = "[2]"
+        if self.choose.random() < 0.4:
+            lists += "joined = [4]\n"
+            first = second = "joined"
+            body += "\n    array.push(filled[i & 1], i)"
+        lists += f"filled = {{0: {first}, 1: {second}}}\n"
         return f"{HEADER}{lists}for i = 0 to {rounds} together {{\n{body}\n}}\n{FOOTER}"
 
 

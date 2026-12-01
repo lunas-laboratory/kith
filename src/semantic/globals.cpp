@@ -163,10 +163,8 @@ void Analyzer::computeGlobalNeeds(Program& program) {
             Names needs;
             needsInStatements(function, function.body, ready, needs);
             auto& known = globalNeeds_[function.name];
-            if (needs != known) {
-                known = std::move(needs);
-                changed = true;
-            }
+            for (const auto& name : needs)
+                if (known.insert(name).second) changed = true;
         }
     }
 }

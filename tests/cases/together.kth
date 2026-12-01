@@ -188,3 +188,56 @@ for i = 0 to 3 together {
     empty += 10
 }
 output.line("empty: {empty} i: {i}")
+
+word_counts = {"w1": 100}
+word_groups = {"w2": [7]}
+last_seen = {}
+first_seen = {3: -1}
+highest = {}
+totals = {0: 1, 1: 2}
+digits = {}
+for i = 0 to 2000 together {
+    word = "w{i * 5 % 7}"
+    word_counts[word] = word_counts.get(word, 2) + 1
+    if !word_groups.has(word) {
+        word_groups[word] = []
+    }
+    array.push(word_groups[word], i)
+    last_seen[i * 3 % 11] = i
+    if !first_seen.has(i * 3 % 11) {
+        first_seen[i * 3 % 11] = i
+    }
+    if highest.has(i % 4) {
+        highest[i % 4] = math.max(highest[i % 4], i * 7919 % 1000)
+    } else {
+        highest[i % 4] = i * 7919 % 1000
+    }
+    totals[i % 2] += i
+    digits[i % 3] = string.concat(digits.get(i % 3, "<"), "{i % 10}")
+}
+for word in word_counts {
+    output.write("{word}={word_counts[word]} ")
+}
+output.line("")
+for word in word_groups {
+    output.write("{word}={word_groups[word].length}:{word_groups[word][1]} ")
+}
+output.line("")
+for key in first_seen {
+    output.write("{key}={first_seen[key]}:{last_seen[key]} ")
+}
+output.line("")
+output.line("maps: {highest[0]} {highest[3]} {totals[0]} {totals[1]} {digits[1].length} {string.slice(digits[2], 0, 5)}")
+
+same_list = [0]
+by_parity = {0: same_list, 1: same_list}
+other_name = same_list
+seen_length = 0
+for i = 0 to 300 together {
+    array.push(by_parity[i % 2], i)
+}
+for i = 0 to 300 together {
+    same_list = array.push(same_list, i)
+    seen_length += other_name.length
+}
+output.line("one list: {by_parity[1].length} {by_parity[0][2]} {seen_length}")

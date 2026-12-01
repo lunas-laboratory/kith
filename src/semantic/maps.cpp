@@ -122,12 +122,10 @@ func _kith_map_rebuild(map, size) {
     return 0
 }
 
-func _kith_map_put(map, key, kind, value) {
-    hash = _kith_map_hash(key, kind)
+func _kith_map_place(map, key, kind, hash) {
     entry = _kith_map_find(map, key, kind, hash)
     if entry != 0 {
-        memory.write(entry + 16, value)
-        return 0
+        return entry + 16
     }
     size = memory.read(map + 24)
     if memory.read(map + 32) * 2 >= size {
@@ -138,12 +136,19 @@ func _kith_map_put(map, key, kind, value) {
     }
     used = memory.read(map + 32)
     entry = memory.read(map + 8) + used * 24
+    if kind != 0 {
+        key = _kith.copy(key)
+    }
     memory.write(entry, hash)
     memory.write(entry + 8, key)
-    memory.write(entry + 16, value)
     memory.write(map, memory.read(map) + 1)
     memory.write(map + 32, used + 1)
     _kith_map_link(memory.read(map + 16), size, hash, used + 1)
+    return entry + 16
+}
+
+func _kith_map_put(map, key, kind, value) {
+    memory.write(_kith_map_place(map, key, kind, _kith_map_hash(key, kind)), value)
     return 0
 }
 
@@ -210,6 +215,68 @@ func _kith_map_remove(map, key, kind) {
     return 1
 }
 
+func _kith_map_release(map, kind) {
+    if map == 0 {
+        return 0
+    }
+    if kind != 0 {
+        used = memory.read(map + 32)
+        entries = memory.read(map + 8)
+        for i = 0 to used {
+            if memory.read(entries + i * 24) != 0 {
+                _kith.release(memory.read(entries + i * 24 + 8))
+            }
+        }
+    }
+    return _kith_map_free(map)
+}
+
+func _kith_map_free(map) {
+    if map == 0 {
+        return 0
+    }
+    if memory.read(map + 24) != 0 {
+        memory.free(memory.read(map + 8))
+        memory.free(memory.read(map + 16))
+    }
+    memory.free(map)
+    return 0
+}
+
+func _kith_map_holds(map, value) {
+    used = memory.read(map + 32)
+    entries = memory.read(map + 8)
+    for i = 0 to used {
+        entry = entries + i * 24
+        if memory.read(entry) != 0 && memory.read(entry + 16) == value {
+            return 1
+        }
+    }
+    return 0
+}
+
+func _kith_map_repeats(map) {
+    if memory.read(map) < 2 {
+        return 0
+    }
+    seen = int(memory.allocate(40))
+    memory.clear(seen, 40)
+    used = memory.read(map + 32)
+    entries = memory.read(map + 8)
+    result = 0
+    for i = 0 to used {
+        entry = entries + i * 24
+        if memory.read(entry) != 0 {
+            _kith_map_put(seen, memory.read(entry + 16), 0, 1)
+        }
+    }
+    if memory.read(seen) != memory.read(map) {
+        result = 1
+    }
+    _kith_map_free(seen)
+    return result
+}
+
 func _kith_map_column(map, offset) {
     list = array(memory.read(map))
     used = memory.read(map + 32)
@@ -248,12 +315,6 @@ ExprPtr wrapped(const char* name, const Type& type, ExprPtr value) {
     return result;
 }
 
-ExprPtr bits(ExprPtr value, ValueType stored) {
-    if (stored == ValueType::Float && value->type == ValueType::Integer)
-        value = wrapped("float", ValueType::Float, std::move(value));
-    return wrapped("_kith.bits", ValueType::Integer, std::move(value));
-}
-
 ExprPtr access(const char* name, ExprPtr map, ExprPtr key) {
     auto result = call(name, ValueType::Integer, key->pos);
     const bool text = key->type == ValueType::String;
@@ -271,8 +332,7 @@ ExprPtr literal(Expr& source) {
     for (std::size_t first = 0; first < 2; ++first) {
         auto list = std::make_unique<Expr>();
         list->kind = Expr::Kind::ArrayLiteral;
-        list->type = ValueType::Array;
-        list->type.element = first == 1 ? source.type.element : source.type.key;
+        list->type = listSharing(first == 1 ? source.type.element : source.type.key);
         list->pos = source.pos;
         for (std::size_t i = first; i < source.arguments.size(); i += 2)
             list->arguments.push_back(std::move(source.arguments[i]));
@@ -315,7 +375,7 @@ void lower(ExprPtr& expression) {
     } else if (expression->text == "map.remove") {
         expression = access("_kith_map_remove", std::move(arguments[0]), std::move(arguments[1]));
     } else if (expression->text == "map.get") {
-        ExprPtr other = bits(std::move(arguments[2]), type);
+        ExprPtr other = mapValueBits(std::move(arguments[2]), type);
         auto result = access("_kith_map_get", std::move(arguments[0]), std::move(arguments[1]));
         result->arguments.push_back(std::move(other));
         expression = wrapped("_kith.value", type, std::move(result));
@@ -335,7 +395,7 @@ void lower(Stmt& statement) {
         const ValueType stored = statement.target->left->type.elementType();
         auto result = access("_kith_map_put", std::move(statement.target->left),
                              std::move(statement.target->right));
-        result->arguments.push_back(bits(std::move(statement.expression), stored));
+        result->arguments.push_back(mapValueBits(std::move(statement.expression), stored));
         statement.expression = std::move(result);
         statement.target.reset();
         statement.kind = Stmt::Kind::Expression;
@@ -348,6 +408,12 @@ void lower(Stmt& statement) {
 void hideMap(Type& type) {
     if (type == ValueType::Map) type.kind = ValueType::Array;
 }
+}
+
+ExprPtr mapValueBits(ExprPtr value, ValueType stored) {
+    if (stored == ValueType::Float && value->type == ValueType::Integer)
+        value = wrapped("float", ValueType::Float, std::move(value));
+    return wrapped("_kith.bits", ValueType::Integer, std::move(value));
 }
 
 void addMapRuntime(Program& program, Diagnostics& diagnostics) {

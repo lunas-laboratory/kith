@@ -86,8 +86,11 @@ public:
             }
             declarations_[constant.name] = &constant;
         }
-        for (const auto& constant : program_.constants)
-            if (declarations_.at(constant.name) == &constant) resolve(constant.name);
+        for (const auto& constant : program_.constants) {
+            const auto declared = declarations_.find(constant.name);
+            if (declared != declarations_.end() && declared->second == &constant)
+                resolve(constant.name);
+        }
         return resolved_;
     }
 

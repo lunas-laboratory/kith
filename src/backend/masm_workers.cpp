@@ -599,11 +599,9 @@ kith_together_divide:
     call kith_worker_context
     test rax, rax
     jnz kith_together_serial
-    test bl, 2
-    jnz kith_together_serial
     cmp rsi, 1
     je kith_together_serial
-    test bl, 4
+    test bl, 2
     jz kith_together_workers
     test r14d, r14d
     jnz kith_together_serial

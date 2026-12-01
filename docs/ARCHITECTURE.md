@@ -7,11 +7,12 @@
 3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop.
 4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, from any file) and substitute the literal at each use (`semantic/constants.cpp`).
 5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program. A `Type` (`frontend/type.hpp`) describes a whole value: its kind, the struct name, and shared cells for map keys and for list items or map values. Values that may be the same list or map share their cells, so a type learned through one name or nested path holds for all of them (`semantic/type_rules.cpp`). Joining cells never builds a type that contains itself; only structs, which are referred to by name, can be recursive. Inference runs to a fixed point three times: from stored and passed values, then from how still-unknown values are used, then with whole numbers for the rest.
-6. **Lower together loops** — `semantic/effects.cpp` summarizes every function (globals read and written, containers changed, values stored in containers, what its result and its contents may refer to, blocking built-ins) to a fixed point over the call graph. `semantic/together_plan.cpp` uses that to prove a loop safe or report why not, and `semantic/together_lower.cpp` moves the loop body into a task function. The parser only sets a flag on an ordinary `for`, so every earlier check treats it as a normal loop.
-7. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail`.
-8. **Optimize** — apply local constant folding before code generation.
-9. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-10. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
+6. **Lower together loops** — `semantic/effects.cpp` summarizes every function (globals read and written, containers changed, values stored in containers, what its result and its contents may refer to, blocking built-ins) to a fixed point over the call graph. `semantic/together_plan.cpp` uses that to prove a loop safe or report why not, with `semantic/together_maps.cpp` recognizing the map updates that can be combined, and `semantic/together_lower.cpp` moves the loop body into a task function. The parser only sets a flag on an ordinary `for`, so every earlier check treats it as a normal loop.
+7. **Free memory automatically** — `semantic/release_temporaries.cpp` gives every new text, list, map or struct that is used without a variable a hidden one. `semantic/release_plan.cpp` then finds which variables own their values, using liveness (`semantic/liveness.cpp`) and the same effect summaries, extended to text. A variable stops owning a value that may be stored elsewhere, unless that is its last use; then ownership moves to the new place. `semantic/release.cpp` inserts the frees where a variable is replaced and where a function returns, but only when no variable that is still needed can reach the value. If the analysis is unsure, the value is not freed. There is no reference counting and no garbage collector.
+8. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail` for this step. A map keeps its own copy of each text key, except fixed text from the program itself.
+9. **Optimize** — apply local constant folding before code generation.
+10. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
+11. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
@@ -68,6 +69,11 @@ and calls `kith_together(task, frame)`, the only operation each backend adds
 for it (`llvm_workers.cpp`, `masm_workers.cpp`). The result is a list with
 one record of partial results per chunk. Ordinary generated code combines
 the records in chunk order, which keeps lists ordered and ties stable.
+
+Each chunk that changes a map gets its own empty map. Ordinary generated
+code then goes through these maps in chunk order and reuses their stored
+hashes. If two names may refer to the same list or map, the loop is
+generated twice: a check at the start runs the plain copy when they do.
 
 - The chunk count depends only on the number of rounds and the kind of
   loop (at most 256 chunks, or 4096 for waiting loops), never on the

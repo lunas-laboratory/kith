@@ -1,10 +1,15 @@
 #include "together.hpp"
 #include "../frontend/ast_walk.hpp"
+#include "build_ast.hpp"
+#include "maps.hpp"
 #include "together_plan.hpp"
 #include <deque>
 #include <limits>
+#include <map>
 
 namespace kith {
+using namespace build;
+
 namespace {
 const char* const kFrame = "_kith_frame";
 const char* const kBegin = "_kith_begin";
@@ -12,114 +17,16 @@ const char* const kEnd = "_kith_end";
 const char* const kPart = "_kith_part";
 
 constexpr std::int64_t kWaitingLoop = 1;
-constexpr std::int64_t kOneAtATime = 2;
-constexpr std::int64_t kLightLoop = 4;
+constexpr std::int64_t kLightLoop = 2;
 
-ExprPtr typed(Expr::Kind kind, const Type& type, const SourcePos& pos) {
-    auto expression = std::make_unique<Expr>();
-    expression->kind = kind;
-    expression->pos = pos;
-    expression->type = type;
-    return expression;
-}
-
-ExprPtr variable(const std::string& name, const Type& type, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Name, type, pos);
-    expression->text = name;
-    return expression;
-}
-
-ExprPtr counter(const std::string& name, const SourcePos& pos) {
-    return variable(name, ValueType::Integer, pos);
-}
-
-ExprPtr integer(std::int64_t value, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Integer, ValueType::Integer, pos);
-    expression->integer = value;
-    return expression;
-}
-
-ExprPtr decimal(double value, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Float, ValueType::Float, pos);
-    expression->floating = value;
-    return expression;
-}
-
-ExprPtr binary(const std::string& op, ExprPtr left, ExprPtr right, ValueType type) {
-    auto expression = typed(Expr::Kind::Binary, type, left->pos);
-    expression->text = op;
-    expression->left = std::move(left);
-    expression->right = std::move(right);
-    return expression;
-}
-
-ExprPtr call(const std::string& name, const Type& type, const SourcePos& pos,
-             std::vector<ExprPtr> arguments) {
-    auto expression = typed(Expr::Kind::Call, type, pos);
-    expression->text = name;
-    expression->arguments = std::move(arguments);
-    return expression;
-}
-
-template <typename... Arguments>
-ExprPtr callWith(const std::string& name, const Type& type, const SourcePos& pos,
-                 Arguments... arguments) {
-    std::vector<ExprPtr> list;
-    (list.push_back(std::move(arguments)), ...);
-    return call(name, type, pos, std::move(list));
-}
-
-StmtPtr assign(const std::string& name, ExprPtr value) {
-    auto statement = std::make_unique<Stmt>();
-    statement->kind = Stmt::Kind::Assign;
-    statement->pos = value->pos;
-    statement->name = name;
-    statement->expression = std::move(value);
-    return statement;
-}
-
-StmtPtr store(ExprPtr target, ExprPtr value) {
-    auto statement = assign({}, std::move(value));
-    statement->target = std::move(target);
-    return statement;
-}
-
-StmtPtr run(ExprPtr expression) {
-    auto statement = std::make_unique<Stmt>();
-    statement->kind = Stmt::Kind::Expression;
-    statement->pos = expression->pos;
-    statement->expression = std::move(expression);
-    return statement;
+StmtPtr releaseText(ExprPtr text) {
+    const SourcePos pos = text->pos;
+    return evaluate(callWith("_kith.release", ValueType::Integer, pos, std::move(text)));
 }
 
 StmtPtr release(ExprPtr block) {
     const SourcePos pos = block->pos;
-    return run(callWith("memory.free", ValueType::Integer, pos, std::move(block)));
-}
-
-StmtPtr when(ExprPtr condition, std::vector<StmtPtr> body) {
-    auto statement = std::make_unique<Stmt>();
-    statement->kind = Stmt::Kind::If;
-    statement->pos = condition->pos;
-    Branch branch;
-    branch.condition = std::move(condition);
-    branch.body = std::move(body);
-    statement->branches.push_back(std::move(branch));
-    return statement;
-}
-
-StmtPtr countedLoop(const std::string& name, ExprPtr first, ExprPtr limit,
-                    std::vector<StmtPtr> body) {
-    const SourcePos pos = first->pos;
-    auto loop = std::make_unique<Stmt>();
-    loop->kind = Stmt::Kind::For;
-    loop->pos = pos;
-    loop->initializer = assign(name, std::move(first));
-    loop->expression = binary("<", counter(name, pos), std::move(limit), ValueType::Integer);
-    loop->step = assign(name,
-        binary("+", counter(name, pos), integer(1, pos), ValueType::Integer));
-    loop->body = std::move(body);
-    return loop;
+    return evaluate(callWith("_kith.free", ValueType::Integer, pos, std::move(block)));
 }
 
 ExprPtr emptyValue(const Type& type, const SourcePos& pos) {
@@ -173,15 +80,6 @@ ExprPtr combined(Merge merge, const Type& type, ExprPtr whole, ExprPtr part) {
         case Merge::Text: return function("string.concat");
     }
     return nullptr;
-}
-
-void addVariable(Function& function, const std::string& name, const Type& type,
-                 bool global = false) {
-    if (function.slots.count(name)) return;
-    function.slots.emplace(name, static_cast<int>(function.slotNames.size()));
-    function.slotNames.push_back(name);
-    function.slotTypes.push_back(type);
-    function.slotGlobal.push_back(global);
 }
 
 class Record {
@@ -241,12 +139,53 @@ void markAssignments(std::vector<StmtPtr>& statements, const NameSet& names) {
     statements = std::move(marked);
 }
 
+void insertBefore(std::vector<StmtPtr>& statements,
+                  std::map<const Stmt*, std::vector<StmtPtr>>& additions) {
+    std::vector<StmtPtr> result;
+    for (auto& statement : statements) {
+        const auto found = additions.find(statement.get());
+        if (found != additions.end())
+            for (auto& added : found->second) result.push_back(std::move(added));
+        for (auto& branch : statement->branches) insertBefore(branch.body, additions);
+        insertBefore(statement->elseBody, additions);
+        insertBefore(statement->body, additions);
+        result.push_back(std::move(statement));
+    }
+    statements = std::move(result);
+}
+
+ExprPtr mapCall(const char* name, const Type& type, ExprPtr map, ExprPtr key) {
+    const SourcePos pos = map->pos;
+    return callWith(name, type, pos, std::move(map), std::move(key));
+}
+
+ExprPtr missingKey(ExprPtr map, ExprPtr key) {
+    auto missing = typed(Expr::Kind::Unary, ValueType::Integer, map->pos);
+    missing->text = "!";
+    missing->left = mapCall("map.has", ValueType::Integer, std::move(map), std::move(key));
+    return missing;
+}
+
+ExprPtr mapEntry(ExprPtr map, ExprPtr key) {
+    auto entry = typed(Expr::Kind::Index, map->type.elementType(), map->pos);
+    entry->left = std::move(map);
+    entry->right = std::move(key);
+    return entry;
+}
+
+StmtPtr addMissing(const std::string& name, const Type& type, const Expr& key, ExprPtr value) {
+    std::vector<StmtPtr> body;
+    body.push_back(store(mapEntry(variable(name, type, key.pos), cloneExpr(key)),
+                         std::move(value)));
+    return when(missingKey(variable(name, type, key.pos), cloneExpr(key)), std::move(body));
+}
+
 class TogetherLowering {
 public:
     TogetherLowering(Program& program, Diagnostics& diagnostics)
         : program_(program), diagnostics_(diagnostics), effects_(program) {}
 
-    void run() {
+    void lowerProgram() {
         for (auto& function : program_.functions) lowerStatements(function, function.body);
         for (std::size_t i = 0; i < tasks_.size(); ++i) lowerStatements(tasks_[i], tasks_[i].body);
         for (auto& task : tasks_) program_.functions.push_back(std::move(task));
@@ -275,6 +214,7 @@ private:
         };
         for (const auto& merged : plan.merged)
             part.add(merged.name, variableType(function, merged.name));
+        for (const auto& map : plan.maps) part.add(map.name, variableType(function, map.name));
         for (const auto& update : plan.guarded) {
             part.add(update.key, variableType(function, update.key));
             for (const auto& name : update.followers) part.add(name, variableType(function, name));
@@ -313,6 +253,8 @@ private:
         };
         for (const auto& merged : plan.merged)
             start(merged.name, neutralValue(merged.merge, variableType(task, merged.name), pos));
+        for (const auto& map : plan.maps)
+            start(map.name, call("map.new", variableType(task, map.name), pos, {}));
         for (const auto& update : plan.guarded) {
             const Type type = variableType(task, update.key);
             start(update.key, type == ValueType::String
@@ -326,6 +268,25 @@ private:
             start(last.name, emptyValue(variableType(task, last.name), pos));
             if (!last.everyRound) flag(last.name);
         }
+    }
+
+    void prepareMaps(const Function& function, Stmt& loop, const LoopPlan& plan) const {
+        std::map<const Stmt*, std::vector<StmtPtr>> additions;
+        for (const auto& map : plan.maps) {
+            const Type type = variableType(function, map.name);
+            const Type stored = type.elementType();
+            for (Expr* start : map.starts)
+                if (map.kind == MapUpdate::Kind::Combine)
+                    *start = std::move(*neutralValue(map.merge, stored, start->pos));
+            for (const auto& [site, key] : map.required) {
+                auto& added = additions[site];
+                added.push_back(evaluate(mapEntry(variable(kMapStart + map.name, type, key->pos),
+                                             cloneExpr(*key))));
+                added.push_back(addMissing(map.name, type, *key,
+                                           neutralValue(map.merge, stored, key->pos)));
+            }
+        }
+        if (!additions.empty()) insertBefore(loop.body, additions);
     }
 
     void addTask(const Function& function, Stmt& loop, const LoopPlan& plan, const Record& frame,
@@ -356,8 +317,15 @@ private:
 
         for (const auto& captured : plan.captured)
             task.body.push_back(assign(captured, frame.field(kFrame, captured, pos)));
+        for (const auto& map : plan.maps) {
+            if (map.required.empty()) continue;
+            const std::string original = kMapStart + map.name;
+            addVariable(task, original, variableType(function, map.name));
+            task.body.push_back(assign(original, frame.field(kFrame, original, pos)));
+        }
         addStartValues(task, plan, pos);
 
+        prepareMaps(function, loop, plan);
         markGuards(plan, function);
         NameSet flagged;
         for (const auto& last : plan.lastValues)
@@ -371,6 +339,7 @@ private:
                                       variable(saved, variableType(task, saved), pos)));
         };
         for (const auto& merged : plan.merged) save(merged.name);
+        for (const auto& map : plan.maps) save(map.name);
         for (const auto& update : plan.guarded) {
             save(update.key);
             for (const auto& follower : update.followers) save(follower);
@@ -389,27 +358,137 @@ private:
         tasks_.push_back(std::move(task));
     }
 
-    ExprPtr loopFlags(Function& function, const LoopPlan& plan, const SourcePos& pos) const {
-        ExprPtr flags = integer((plan.waits ? kWaitingLoop : 0) + (plan.light ? kLightLoop : 0), pos);
-        const auto address = [&](const std::string& name) {
-            if (!function.slots.count(name))
-                for (const auto& other : program_.functions)
-                    if (other.topLevel) addVariable(function, name, variableType(other, name), true);
-            return callWith("int", ValueType::Integer, pos,
-                            variable(name, variableType(function, name), pos));
-        };
-        for (const auto& [list, other] : plan.mustDiffer) {
-            ExprPtr same = binary("==", address(list), address(other), ValueType::Integer);
-            flags = binary("|", std::move(flags),
-                binary("*", std::move(same), integer(kOneAtATime, pos), ValueType::Integer),
-                ValueType::Integer);
-        }
-        return flags;
+    ExprPtr address(Function& function, const std::string& name, const SourcePos& pos) const {
+        if (!function.slots.count(name))
+            for (const auto& other : program_.functions)
+                if (other.topLevel) addVariable(function, name, variableType(other, name), true);
+        return callWith("_kith.address", ValueType::Integer, pos,
+                        variable(name, variableType(function, name), pos));
     }
 
-    std::vector<StmtPtr> combineParts(const Function& function, const LoopPlan& plan,
+    ExprPtr overlapCheck(Function& function, const LoopPlan& plan, const SourcePos& pos) const {
+        ExprPtr result;
+        for (const Overlap& overlap : plan.overlaps) {
+            ExprPtr first = address(function, overlap.first, pos);
+            ExprPtr check;
+            if (overlap.kind == Overlap::Kind::Same)
+                check = binary("==", std::move(first), address(function, overlap.second, pos),
+                               ValueType::Integer);
+            else if (overlap.kind == Overlap::Kind::Holds)
+                check = callWith("_kith_map_holds", ValueType::Integer, pos, std::move(first),
+                                 address(function, overlap.second, pos));
+            else
+                check = callWith("_kith_map_repeats", ValueType::Integer, pos, std::move(first));
+            result = result ? binary("||", std::move(result), std::move(check),
+                                     ValueType::Integer)
+                            : std::move(check);
+        }
+        return result;
+    }
+
+    std::vector<StmtPtr> normalLoop(const Stmt& loop, const LoopPlan& plan,
+                                    const std::string& limit) const {
+        std::vector<StmtPtr> body = cloneStatements(loop.body);
+        visitStatements(body, [](const Stmt& statement) {
+            const_cast<Stmt&>(statement).together = false;
+        });
+        std::vector<StmtPtr> result;
+        result.push_back(countedLoop(plan.counter, counter(plan.counter, loop.pos),
+                                     counter(limit, loop.pos), std::move(body)));
+        return result;
+    }
+
+    std::vector<StmtPtr> combineMap(Function& function, const MapUpdate& map, const Record& part,
+                                    const std::string& piece, const std::string& id,
+                                    const SourcePos& pos) const {
+        const Type type = variableType(function, map.name);
+        const Type stored = type.elementType();
+        const std::string source = "_kith_source_" + id;
+        const std::string at = "_kith_entry_" + id;
+        const std::string from = "_kith_from_" + id;
+        const std::string into = "_kith_into_" + id;
+        const std::string size = "_kith_size_" + id;
+        for (const std::string& name : {source, at, from, into, size})
+            addVariable(function, name, ValueType::Integer);
+
+        const auto read = [&](const std::string& base, std::int64_t offset) {
+            return callWith("memory.read", ValueType::Integer, pos,
+                binary("+", counter(base, pos), integer(offset, pos), ValueType::Integer));
+        };
+        const auto write = [&](ExprPtr value) {
+            return evaluate(callWith("memory.write", ValueType::Integer, pos, counter(into, pos),
+                                mapValueBits(std::move(value), stored)));
+        };
+        const auto valueAt = [&](const std::string& base, std::int64_t offset) {
+            return callWith("_kith.value", stored, pos, read(base, offset));
+        };
+        const auto address = [&](ExprPtr value) {
+            return callWith("int", ValueType::Integer, pos, std::move(value));
+        };
+        const auto length = [&] {
+            return callWith("memory.read", ValueType::Integer, pos,
+                            address(variable(map.name, type, pos)));
+        };
+        const auto oneStep = [](StmtPtr statement) {
+            std::vector<StmtPtr> body;
+            body.push_back(std::move(statement));
+            return body;
+        };
+        const auto whenNew = [&](StmtPtr statement) {
+            return when(binary("!=", length(), counter(size, pos), ValueType::Integer),
+                        oneStep(std::move(statement)));
+        };
+
+        std::vector<StmtPtr> body;
+        body.push_back(assign(size, length()));
+        body.push_back(assign(into, callWith("_kith_map_place", ValueType::Integer, pos,
+            address(variable(map.name, type, pos)), read(from, 8),
+            integer(type.keyType() == ValueType::String ? 1 : 0, pos), read(from, 0))));
+
+        const bool appends = map.merge == Merge::Append;
+        const bool startsEmpty = map.startsNeutral || (map.start && map.start->arguments.empty());
+        if (map.kind == MapUpdate::Kind::Replace) {
+            body.push_back(write(valueAt(from, 16)));
+        } else if (map.kind == MapUpdate::Kind::First) {
+            body.push_back(whenNew(write(valueAt(from, 16))));
+        } else {
+            std::vector<StmtPtr> update;
+            update.push_back(write(combined(map.merge, stored, valueAt(into, 0),
+                                            valueAt(from, 16))));
+            if (appends) update.push_back(release(valueAt(from, 16)));
+            if (map.merge == Merge::Text && !map.startsNeutral)
+                update.push_back(releaseText(valueAt(from, 16)));
+            if (appends && startsEmpty) {
+                StmtPtr choice = whenNew(write(valueAt(from, 16)));
+                choice->elseBody = std::move(update);
+                body.push_back(std::move(choice));
+            } else {
+                if (map.start)
+                    body.push_back(whenNew(write(cloneExpr(*map.start))));
+                else if (map.startsNeutral)
+                    body.push_back(whenNew(write(neutralValue(map.merge, stored, pos))));
+                for (auto& step : update) body.push_back(std::move(step));
+            }
+        }
+
+        std::vector<StmtPtr> entry;
+        entry.push_back(assign(from, binary("+", read(source, 8),
+            binary("*", counter(at, pos), integer(24, pos), ValueType::Integer),
+            ValueType::Integer)));
+        entry.push_back(when(binary("!=", read(from, 0), integer(0, pos), ValueType::Integer),
+                             std::move(body)));
+        std::vector<StmtPtr> result;
+        result.push_back(assign(source, address(part.field(piece, map.name, pos))));
+        result.push_back(countedLoop(at, integer(0, pos), read(source, 32), std::move(entry)));
+        result.push_back(evaluate(callWith("_kith_map_release", ValueType::Integer, pos,
+            counter(source, pos),
+            integer(type.keyType() == ValueType::String ? 1 : 0, pos))));
+        return result;
+    }
+
+    std::vector<StmtPtr> combineParts(Function& function, const LoopPlan& plan,
                                       const Record& part, const std::string& piece,
-                                      const SourcePos& pos) const {
+                                      const std::string& id, const SourcePos& pos) const {
         std::vector<StmtPtr> body;
         const auto take = [&](const std::string& name) {
             return assign(name, part.field(piece, name, pos));
@@ -421,7 +500,13 @@ private:
                          part.field(piece, merged.name, pos))));
             if (merged.merge == Merge::Append)
                 body.push_back(release(part.field(piece, merged.name, pos)));
+            if (merged.merge == Merge::Text)
+                body.push_back(releaseText(part.field(piece, merged.name, pos)));
         }
+        for (std::size_t i = 0; i < plan.maps.size(); ++i)
+            for (auto& step : combineMap(function, plan.maps[i], part, piece,
+                                         id + "_" + std::to_string(i), pos))
+                body.push_back(std::move(step));
         for (const auto& update : plan.guarded) {
             std::vector<StmtPtr> taken;
             taken.push_back(take(update.key));
@@ -462,6 +547,9 @@ private:
             frame.add(field, ValueType::Integer);
         for (const auto& captured : plan.captured)
             frame.add(captured, variableType(function, captured));
+        for (const auto& map : plan.maps)
+            if (!map.required.empty())
+                frame.add(kMapStart + map.name, variableType(function, map.name));
 
         const Type frameType = structType(frame.name());
         const Type partType = structType(part.name());
@@ -475,20 +563,27 @@ private:
         auto block = std::make_unique<Stmt>();
         block->kind = Stmt::Kind::Block;
         block->pos = pos;
-        auto& steps = block->body;
-        steps.push_back(assign(plan.counter, std::move(loop.initializer->expression)));
-        steps.push_back(assign(limit, std::move(loop.expression->right)));
+        block->body.push_back(assign(plan.counter, std::move(loop.initializer->expression)));
+        block->body.push_back(assign(limit, std::move(loop.expression->right)));
+        StmtPtr choice;
+        if (ExprPtr overlaps = overlapCheck(function, plan, pos))
+            choice = when(std::move(overlaps), normalLoop(loop, plan, limit));
+        auto& steps = choice ? choice->elseBody : block->body;
 
         std::vector<ExprPtr> values;
         values.push_back(counter(plan.counter, pos));
         values.push_back(counter(limit, pos));
         values.push_back(integer(part.size(), pos));
-        values.push_back(loopFlags(function, plan, pos));
+        values.push_back(integer((plan.waits ? kWaitingLoop : 0) +
+                                 (plan.light ? kLightLoop : 0), pos));
         for (const auto& captured : plan.captured)
             values.push_back(variable(captured, variableType(function, captured), pos));
+        for (const auto& map : plan.maps)
+            if (!map.required.empty())
+                values.push_back(variable(map.name, variableType(function, map.name), pos));
         steps.push_back(assign(frameName, call(frame.name(), frameType, pos, std::move(values))));
 
-        std::vector<StmtPtr> combine = combineParts(function, plan, part, piece, pos);
+        std::vector<StmtPtr> combine = combineParts(function, plan, part, piece, id, pos);
         addTask(function, loop, plan, frame, part, taskName);
 
         steps.push_back(assign(parts, callWith("_kith.together", partsType, pos,
@@ -512,6 +607,7 @@ private:
         steps.push_back(when(binary("<", counter(plan.counter, pos), counter(limit, pos),
                                     ValueType::Integer), std::move(finish)));
 
+        if (choice) block->body.push_back(std::move(choice));
         program_.structs.push_back(frame.finish());
         program_.structs.push_back(part.finish());
         return block;
@@ -526,6 +622,6 @@ private:
 }
 
 void lowerTogetherLoops(Program& program, Diagnostics& diagnostics) {
-    TogetherLowering(program, diagnostics).run();
+    TogetherLowering(program, diagnostics).lowerProgram();
 }
 }

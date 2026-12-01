@@ -17,7 +17,7 @@ public:
 
 private:
     using Names = std::unordered_set<std::string>;
-    enum class Guess { None, Containers, Numbers };
+    enum class Guess { None, Uses, Lengths, Numbers };
     void collectSlots(Function& function);
     void addSlot(Function& function, const std::string& name, const SourcePos& pos);
     void collectStatements(Function& function, const std::vector<StmtPtr>& statements);
@@ -34,6 +34,9 @@ private:
     void setSlotType(Function& function, int slot, const Type& type);
     void setReturnType(Function& function, const Type& type);
     void learnStore(const Expr& target, const Type& value);
+    void guessArguments(Function& function, Expr& call);
+    void noteLoopSource(const Stmt& assignment);
+    Type indexedType(const Expr& index) const;
     void guessFromUse(Function& function, Expr& value, const Type& use);
     void learnKey(const Type& map, const Type& key);
     bool inferMapCall(Expr& call);
@@ -74,6 +77,7 @@ private:
     Program* program_ = nullptr;
     bool typesChanged_ = false;
     Guess guess_ = Guess::None;
+    std::unordered_map<std::string, std::string> loopSources_;
     bool processModuleActive_ = false;
     bool drawModuleActive_ = false;
     std::unordered_map<std::string, std::size_t> functionArities_;

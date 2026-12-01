@@ -5,6 +5,7 @@
 #include "semantic/constants.hpp"
 #include "semantic/linux_memory.hpp"
 #include "semantic/maps.hpp"
+#include "semantic/release.hpp"
 #include "semantic/together.hpp"
 #include "optimizer/optimizer.hpp"
 #include "backend/masm_emitter.hpp"
@@ -664,6 +665,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    kith::addReleases(program);
     kith::lowerLinuxMemory(program);
     kith::lowerMaps(program);
     kith::Optimizer optimizer;
