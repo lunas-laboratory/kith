@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/diagnostic.hpp"
+#include "type.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,8 +9,6 @@
 #include <vector>
 
 namespace kith {
-enum class ValueType { Unknown, Integer, Float, String, Pointer, Array, Struct, Map };
-
 struct Expr;
 struct Stmt;
 using ExprPtr = std::unique_ptr<Expr>;
@@ -25,15 +24,13 @@ struct StructDef {
     std::string name;
     SourcePos pos;
     std::vector<std::string> fields;
-    std::vector<ValueType> fieldTypes;
+    std::vector<Type> fieldTypes;
 };
 
 struct Expr {
     enum class Kind { Integer, Float, String, Name, Unary, Binary, Call, ArrayLiteral, Member, Index };
     Kind kind = Kind::Integer;
-    ValueType type = ValueType::Unknown;
-    ValueType elementType = ValueType::Unknown;
-    std::string structName;
+    Type type;
     int fieldIndex = -1;
     SourcePos pos;
     std::int64_t integer = 0;
@@ -49,8 +46,6 @@ inline ExprPtr cloneExpr(const Expr& expression) {
     auto copy = std::make_unique<Expr>();
     copy->kind = expression.kind;
     copy->type = expression.type;
-    copy->elementType = expression.elementType;
-    copy->structName = expression.structName;
     copy->fieldIndex = expression.fieldIndex;
     copy->pos = expression.pos;
     copy->integer = expression.integer;
@@ -102,16 +97,12 @@ struct Function {
     std::string name;
     SourcePos pos;
     std::vector<std::string> parameters;
-    std::vector<ValueType> parameterTypes;
-    ValueType returnType = ValueType::Unknown;
-    ValueType returnElementType = ValueType::Unknown;
-    std::string returnStructName;
+    std::vector<Type> parameterTypes;
+    Type returnType;
     std::vector<StmtPtr> body;
     std::unordered_map<std::string, int> slots;
     std::vector<std::string> slotNames;
-    std::vector<ValueType> slotTypes;
-    std::vector<ValueType> slotElementTypes;
-    std::vector<std::string> slotStructNames;
+    std::vector<Type> slotTypes;
     std::vector<bool> slotGlobal;
     std::vector<GlobalDecl> globalDecls;
     bool topLevel = false;

@@ -105,6 +105,8 @@ jobs:
         run: |
           python tests/ci/fuzz_maps.py 1000 10
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tests/ci/fuzz_nested.py 1000 15
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           python tests/ci/fuzz_together.py 1000 15
       - name: Registers and stack in every assembly routine
         if: always() && matrix.backend == 'masm'
@@ -114,8 +116,10 @@ jobs:
             .\kith.exe --build tests\builtins\$name.kth -out build\audit-$name.exe --backend masm --emit-asm --force
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
-          .\kith.exe --build tests\cases\together.kth -out build\audit-together.exe --backend masm --emit-asm --force
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($name in "together", "nested") {
+            .\kith.exe --build tests\cases\$name.kth -out build\audit-$name.exe --backend masm --emit-asm --force
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
           python tests/ci/assembly.py (Get-ChildItem build\audit-*.asm | ForEach-Object FullName)
 
   compiler-memory:
@@ -163,6 +167,9 @@ jobs:
         run: ./scripts/build.sh
       - name: Maps against Python
         run: python3 tests/ci/fuzz_maps.py $((FIRST * 1000 + 1)) "$COUNT"
+      - name: Nested data against Python
+        if: always()
+        run: python3 tests/ci/fuzz_nested.py $((FIRST * 1000 + 1)) "$COUNT"
       - name: together against normal loops
         if: always()
         run: python3 tests/ci/fuzz_together.py $((FIRST * 1000 + 1)) "$COUNT"

@@ -242,7 +242,7 @@ entry:
   %bonus = zext i1 %longer to i64
   %rounds = add i64 %size, %bonus
   %end = add i64 %begin, %rounds
-  %slot = add i64 %chunk, 1
+  %slot = add i64 %chunk, 3
   %part.slot = getelementptr inbounds ptr, ptr %parts, i64 %slot
   %part = load ptr, ptr %part.slot, align 8
   %ignored = call i64 %task(ptr %frame, i64 %begin, i64 %end, ptr %part)
@@ -422,12 +422,17 @@ done:
 define internal ptr @kith_new_parts(i64 %chunks, i64 %words) {
 entry:
   %part.words = mul i64 %chunks, %words
-  %pointers = add i64 %chunks, 1
+  %pointers = add i64 %chunks, 3
   %total = add i64 %pointers, %part.words
   %bytes = shl i64 %total, 3
   %heap = call ptr @GetProcessHeap()
   %parts = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
   store i64 %chunks, ptr %parts, align 8
+  %items = getelementptr inbounds i64, ptr %parts, i64 3
+  %items.slot = getelementptr inbounds i64, ptr %parts, i64 1
+  store ptr %items, ptr %items.slot, align 8
+  %room.slot = getelementptr inbounds i64, ptr %parts, i64 2
+  store i64 %chunks, ptr %room.slot, align 8
   br label %loop
 loop:
   %chunk = phi i64 [ 0, %entry ], [ %next, %fill ]
@@ -438,7 +443,7 @@ fill:
   %skipped = mul i64 %chunk, %words
   %offset = add i64 %pointers, %skipped
   %part = getelementptr inbounds i64, ptr %parts, i64 %offset
-  %slot = getelementptr inbounds ptr, ptr %parts, i64 %next
+  %slot = getelementptr inbounds ptr, ptr %items, i64 %chunk
   store ptr %part, ptr %slot, align 8
   br label %loop
 done:

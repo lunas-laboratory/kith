@@ -63,9 +63,7 @@ bool Analyzer::isGlobalSlot(const Function& function, const std::string& name) c
 void Analyzer::markGlobal(Function& function, const std::string& name) {
     if (function.slots.find(name) == function.slots.end()) addSlot(function, name, function.pos);
     const std::size_t size = function.slotNames.size();
-    function.slotTypes.resize(size, ValueType::Unknown);
-    function.slotElementTypes.resize(size, ValueType::Unknown);
-    function.slotStructNames.resize(size);
+    function.slotTypes.resize(size);
     function.slotGlobal.resize(size, false);
     function.slotGlobal[static_cast<std::size_t>(function.slots.at(name))] = true;
 }
@@ -139,31 +137,16 @@ void Analyzer::syncGlobals(Program& program) {
             const int top = shared->second;
             const auto topIndex = static_cast<std::size_t>(top);
 
-            const ValueType here = function.slotTypes[slot];
-            const ValueType there = script_->slotTypes[topIndex];
-            const ValueType merged = mergeTypes(here, there);
-            if (merged == ValueType::Unknown && here != ValueType::Unknown &&
-                there != ValueType::Unknown) {
-                function.slotTypes[slot] = there;
+            const Type here = function.slotTypes[slot];
+            const Type there = script_->slotTypes[topIndex];
+            setSlotType(function, local, there);
+            setSlotType(*script_, top, here);
+            Type& mine = function.slotTypes[slot];
+            const Type& common = script_->slotTypes[topIndex];
+            if (mine.kind != common.kind || !sameContents(mine, common)) {
+                mine = common;
                 typesChanged_ = true;
-            } else {
-                setSlotType(function, local, merged);
-                setSlotType(*script_, top, merged);
             }
-
-            const ValueType element = mergeTypes(function.slotElementTypes[slot],
-                                                 script_->slotElementTypes[topIndex]);
-            if (element != ValueType::Unknown) {
-                setSlotElementType(function, local, element);
-                setSlotElementType(*script_, top, element);
-            }
-
-            const std::string& structHere = function.slotStructNames[slot];
-            const std::string& structThere = script_->slotStructNames[topIndex];
-            if (structHere.empty() && !structThere.empty())
-                setSlotStructName(function, local, structThere);
-            else if (!structHere.empty() && structThere.empty())
-                setSlotStructName(*script_, top, structHere);
         }
     }
 }

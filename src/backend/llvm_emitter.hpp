@@ -28,6 +28,7 @@ private:
     };
 
     void emitFunction(const Function& function);
+    std::string listSlot(const Value& list, const Value& index);
     void emitStatements(const std::vector<StmtPtr>& statements);
     void emitStatement(const Stmt& statement);
     Value emitExpression(const Expr& expression);
@@ -65,7 +66,7 @@ private:
     std::ostringstream body_;
     std::ostringstream functions_;
     std::unordered_map<std::string, std::string> stringLabels_;
-    std::unordered_map<std::string, std::vector<ValueType>> functionParameterTypes_;
+    std::unordered_map<std::string, std::vector<Type>> functionParameterTypes_;
     std::unordered_map<std::string, ValueType> functionReturnTypes_;
     std::unordered_map<std::string, StructDef> structsByName_;
     std::unordered_set<std::string> functionNames_;

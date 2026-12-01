@@ -302,6 +302,23 @@ loop in these forms:
 | `list[i] = x` | each round fills its own slot |
 | `grid[y * width + x] = v` inside `for x = 0 to width` | each round fills its own row |
 
+To build a list of lists, make each row inside its round and store it at the
+end:
+
+~~~kith
+grid = array(height, [])
+for y = 0 to height together {
+    row = []
+    for x = 0 to width {
+        row = array.push(row, x * y)
+    }
+    grid[y] = row
+}
+~~~
+
+Changing `grid[y][x]` directly is rejected (K262), because two slots of
+`grid` could hold the same row.
+
 `list[i + 2]`, `list[start + i]` and `pixels[i * 3 + 1]` are slots too, as
 long as the loop uses one such pattern for that list.
 
@@ -363,6 +380,9 @@ A `together` loop inside another one uses the worker it is already on.
   worked out once, before the loop.
 - **Raw memory** (`memory.*` and process memory) is not checked, as
   everywhere in Kith.
+- **A second name for a list that is being collected:** after `other = list`,
+  a loop that pushes to `list` only shows the new items in `other` once the
+  loop is done.
 - If the program crashes inside the loop, output that was still waiting for
   its turn is lost.
 
@@ -427,8 +447,7 @@ Text is converted with `string.parse_int` / `string.parse_float` and
 
 ## Arrays
 
-Arrays are homogeneous sequences. Literals and `array(n)` start fixed-size;
-`array.push` grows one by one more slot:
+An array, or list, holds items of one kind. `array.push` adds one more:
 
 ~~~kith
 nums = [10, 20, 30]
@@ -437,9 +456,12 @@ slots = array(4)          // four zero integers
 filled = array(3, 7)      // [7, 7, 7]
 ~~~
 
-Literals may be all integers, all floats, or all strings. `array(n)` zeroes
-`n` integer slots; `array(n, fill)` fills every slot with `fill` and takes the
-element type from that value.
+Items can be numbers, text, structs, maps or other lists (see
+[Nested data](#nested-data)). When whole numbers and decimals are mixed, all
+of them become decimals. `array(n)` makes `n` zeros; `array(n, fill)` puts
+`fill` in every slot. A list, map or struct that `fill` creates is made again
+for every slot, so `array(3, array(4, 0))` has three separate rows. A
+variable used as `fill` puts the same list, map or struct in every slot.
 
 Everyday access uses `[]` (same as `read` / `write`):
 
@@ -460,20 +482,24 @@ nums = array.push(nums, 40)
 last = array.pop(nums)
 ~~~
 
-`array.push(a, value)` appends and returns the array; the block may move,
-so keep the result (`a = array.push(a, value)`). A fresh `[]` adopts the
-first pushed value's type. `array.pop(a)` removes and returns the last
-element; popping an empty array yields `0` (`""` for string arrays).
-`array.concat(a, b)` appends every element of `b` and returns the array,
-which may move (`a = array.concat(a, b)`); a fresh `[]` adopts `b`'s
-element type.
+`array.push(a, value)` adds `value` to the end of `a` and returns `a`. An
+empty `[]` takes the kind of the first value added to it. `array.pop(a)`
+removes and returns the last item; popping an empty array yields `0` (`""`
+for text). Check `.length` before popping from a list of lists, maps or
+structs. `array.concat(a, b)` adds every item of `b` to `a` and returns `a`.
+
+Assigning an array, storing it or passing it to a function never copies it.
+Every name refers to the same array and sees each change, including added
+items. `array.slice(a, 0, a.length)` makes a copy; lists, maps and structs
+inside it are still shared. `memory.free(a)` releases only `a` itself, not
+what it holds, and no other name may use `a` afterwards.
 
 When `#use process` is active, `read`/`write` still mean process memory if the first argument is a process handle. Pass an array as the first argument to use the array forms.
 
 ## Maps
 
-A map looks up values by key. Keys are all text or all whole numbers;
-values are all numbers or all text:
+A map looks up values by key. Keys are all text or all whole numbers, and
+the values are all one kind:
 
 ~~~kith
 ages = {"ada": 36, "bob": 41}
@@ -501,13 +527,13 @@ for word in ["tea", "cake", "tea"] {
 | `ages.length` | number of keys |
 
 Looping goes through the keys as they were when the loop started. These
-calls work on a variable, so store a returned map in one first. Variables
-named `string`, `file`, `env` or `map` cannot use them, because those names
-belong to built-ins.
+calls also work on a map inside other data, such as
+`stock["fruit"].has("pear")`. Variables named `string`, `file`, `env` or
+`map` cannot use them, because those names belong to built-ins.
 
-Assigning a map to another variable or passing it to a function shares the
-same map. Maps cannot be stored in lists, structs or other maps yet (K268).
+Assigning a map, storing it or passing it to a function shares the same map.
 In a `together` loop, rounds may read a shared map but not change it (K262).
+A whole map cannot be printed or passed to most built-ins (K268).
 
 ## Structs
 
@@ -530,12 +556,74 @@ match the field list in declaration order. Field reads use `.name`; field
 writes use `name.field = value`.
 
 Structs are heap values stored as a single pointer in a local slot. Each field
-occupies eight bytes. Nested structs, arrays of structs, and methods are not
-part of this build yet. Using a whole struct value in arithmetic is an error —
-read or write the fields instead.
+occupies eight bytes and can hold a number, text, list, map or struct. Each
+field holds one kind of value in the whole program (K217). Assigning a
+struct, storing it or passing it to a function shares the same struct.
+Methods are not part of this build yet. Using a whole struct value in
+arithmetic is an error — read or write the fields instead.
 
 Empty structs, duplicate field names, and colliding function/struct names are
 rejected with diagnostics.
+
+## Nested data
+
+Lists, maps and structs can hold each other, as deep as you need:
+
+~~~kith
+struct Pet {
+    name
+    tricks
+}
+
+grid = [[1, 2], [3, 4]]
+grid[1][0] = 30
+
+pets = {"rex": Pet("Rex", ["sit"])}
+array.push(pets["rex"].tricks, "roll")
+
+groups = {}
+for word in ["apple", "bean", "avocado"] {
+    letter = string.slice(word, 0, 1)
+    if !groups.has(letter) {
+        groups[letter] = []
+    }
+    array.push(groups[letter], word)
+}
+output.line("{groups["a"].length}")
+~~~
+
+A struct can hold a list of its own kind, which makes trees simple:
+
+~~~kith
+struct Node {
+    value
+    children
+}
+
+func total(node) {
+    sum = node.value
+    for child in node.children {
+        sum += total(child)
+    }
+    return sum
+}
+
+tree = Node(1, [Node(2, []), Node(3, [])])
+output.line("{total(tree)}")
+~~~
+
+Kith works out what everything holds, including lists and maps that start
+empty:
+
+- All items of one list are the same kind, and so are all values of one map.
+  A list of number lists cannot also hold a list of text (K236, K217, K268).
+- A function parameter takes the same kind of data in every call (K267).
+- Two names for the same list or map always hold the same kind of items. If
+  a decimal is added through one name, the items are decimals through the
+  other name too.
+- The list from `keys()` on a map with whole-number keys cannot take
+  decimals (K217).
+- A list cannot contain itself (K217).
 
 ## Strings
 

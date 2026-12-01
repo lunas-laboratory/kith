@@ -49,6 +49,7 @@ private:
     StmtPtr makeAssign(std::string name, ExprPtr value, SourcePos pos) const;
     ExprPtr parseExpression(int minimumPrecedence = 1);
     ExprPtr parseUnary();
+    void parseArguments(Expr& call);
     ExprPtr parsePrimary();
     ExprPtr parseMap();
     ExprPtr parseString(const Token& token);

@@ -303,7 +303,7 @@ kith_run_chunk_start:
     add rcx, qword ptr [r10+16]
     lea r8, [rcx+rax]
     mov r9, qword ptr [r10+40]
-    mov r9, qword ptr [r9+r11*8+8]
+    mov r9, qword ptr [r9+r11*8+24]
     mov rdx, rcx
     mov rcx, qword ptr [r10+8]
     call qword ptr [r10]
@@ -449,17 +449,20 @@ kith_new_parts PROC
     mov rsi, rdx
     mov rax, rcx
     imul rax, rdx
-    lea rcx, [rax+rbx+1]
+    lea rcx, [rax+rbx+3]
     shl rcx, 3
     call kith_alloc_zero
     mov qword ptr [rax], rbx
-    lea rcx, [rax+rbx*8+8]
+    lea rcx, [rax+24]
+    mov qword ptr [rax+8], rcx
+    mov qword ptr [rax+16], rbx
+    lea rcx, [rax+rbx*8+24]
     shl rsi, 3
     xor edx, edx
 kith_new_parts_loop:
     cmp rdx, rbx
     jae kith_new_parts_done
-    mov qword ptr [rax+rdx*8+8], rcx
+    mov qword ptr [rax+rdx*8+24], rcx
     add rcx, rsi
     inc rdx
     jmp kith_new_parts_loop

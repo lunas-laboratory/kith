@@ -1,0 +1,195 @@
+struct Pet {
+    name
+    tricks
+}
+
+struct Person {
+    name
+    pets
+    scores
+}
+
+struct Node {
+    value
+    children
+}
+
+struct Leaf {
+    parts
+}
+
+func total(node) {
+    sum = node.value
+    for child in node.children {
+        sum += total(child)
+    }
+    return sum
+}
+
+func weight(leaf) {
+    sum = 1
+    for part in leaf.parts {
+        sum += weight(part)
+    }
+    return sum
+}
+
+func add(list, item) {
+    array.push(list, item)
+    return list.length
+}
+
+func scale(x) {
+    list = [x, 1]
+    list = array.push(list, x * 2)
+    return list
+}
+
+func unused_list(list) {
+    array.push(list, list[0])
+    return list.length
+}
+
+func unused_rows(rows) {
+    for row in rows {
+        for item in row {
+            output.line(item)
+        }
+    }
+    return 0
+}
+
+func unused_map(ages) {
+    return ages["bob"]
+}
+
+func unused_pet(pet) {
+    return pet.tricks
+}
+
+func fill(row, count) {
+    for i = 0 to count {
+        array.push(row, i)
+    }
+    return row
+}
+
+grid = [[1, 2, 3], [4, 5, 6]]
+grid[1][0] = 40
+grid = array.push(grid, [7, 8, 9])
+sum = 0
+for row in grid {
+    for cell in row {
+        sum += cell
+    }
+}
+output.line("grid: {sum} {grid[1][0]} {grid.length}")
+
+words = [["a", "b"], ["c"]]
+output.line("words: {words[0][1]}{words[1][0]}")
+
+matrix = [[1, 0], [0, 0.5]]
+output.line("matrix: {matrix[0][0]} {matrix[1][1]}")
+
+rex = Pet("Rex", ["sit"])
+people = {"ada": Person("Ada", [rex, Pet("Tom", [])], {"math": 9})}
+add(people["ada"].pets[0].tricks, "roll")
+people["ada"].scores["art"] = 7
+ada = people["ada"]
+output.line("ada: {ada.pets[0].tricks[1]} {rex.tricks.length} {ada.scores["art"]} {ada.scores.has("pe")}")
+
+groups = {}
+for word in ["apple", "bean", "avocado", "corn", "beet"] {
+    letter = string.slice(word, 0, 1)
+    if !groups.has(letter) {
+        groups[letter] = []
+    }
+    groups[letter] = array.push(groups[letter], word)
+}
+for letter in groups {
+    output.write("{letter}={string.join(groups[letter], "+")} ")
+}
+output.line("")
+
+stock = {"fruit": {"apple": 3}, "nuts": {}}
+stock["fruit"]["pear"] = 4
+stock["nuts"]["almond"] = stock["fruit"].get("kiwi", 6)
+stock["fruit"].remove("apple")
+for name in stock["fruit"] {
+    output.write("{name} ")
+}
+output.line("{stock["nuts"]["almond"]} {stock["fruit"].has("apple")} {stock["fruit"].keys().length}")
+
+row = [1]
+rows = [row]
+for i = 0 to 100 {
+    row = array.push(row, i)
+}
+array.push(rows[0], 5)
+output.line("same list: {rows[0].length} {rows[0][100]} {row.length} {row[101]}")
+
+board = array(2, array(3, 0))
+board[0][1] = 5
+shared = array(2, row)
+shared[0][0] = 77
+pets = array(2, Pet("new", []))
+pets[0].name = "old"
+output.line("slots: {board[0][1]} {board[1][1]} {shared[1][0]} {pets[1].name}")
+
+tree = Node(1, [Node(2, [Node(4, [])]), Node(3, [])])
+output.line("tree: {total(tree)} {weight(Leaf([]))}")
+
+mixed = scale(1.5)
+numbers = [1, 2]
+holder = [numbers]
+holder[0][1] = 2.5
+zeros = array(2)
+zeros[1] = 0.5
+output.line("decimals: {mixed[1]} {mixed[2]} {numbers[0]} {numbers[1]} {zeros[0]}")
+
+counts = {"a": 1}
+values = counts.values()
+values = array.push(values, 1.5)
+counts["b"] = 2
+output.line("values: {values[0]} {values[1]} {counts["b"]}")
+
+deep = [[[[[[42]]]]]]
+at = 0
+deep[at][at][at][at][at][at] = deep[at][at][at][at][at][at] + deep[0][0][0][0][0][at]
+output.line("deep: {deep[0][0][0][0][0][0]}")
+
+parts = array.slice([[1], [2], [3]], 1, 2)
+parts = array.concat(parts, [[4]])
+last = array.pop(parts)
+twice = [1, 2]
+twice = array.concat(twice, twice)
+write(parts, 0, [9])
+first = read(parts, 0)
+output.line("parts: {parts.length} {last[0]} {first[0]} {twice.length} {twice[3]}")
+
+for step = [0]; step[0] < 2; step[0] = step[0] + 1 {
+    output.write("step{step[0]} ")
+}
+output.line("")
+
+memory.free(twice)
+
+table = array(200, [])
+for y = 0 to 200 together {
+    line = []
+    for x = 0 to 20 {
+        line = array.push(line, x * y)
+    }
+    table[y] = line
+}
+made = []
+for i = 0 to 500 together {
+    pet = Pet("p{i}", ["sit"])
+    pet.tricks = array.push(pet.tricks, "roll{i}")
+    made = array.push(made, pet)
+}
+inner = 0
+for i = 0 to 300 together {
+    inner += fill([], i % 7).length + table[i % 200][1]
+}
+output.line("together: {table[199][19]} {made[499].tricks[1]} {made.length} {inner}")

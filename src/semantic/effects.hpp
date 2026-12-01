@@ -1,7 +1,8 @@
 #pragma once
 
 #include "../frontend/ast.hpp"
-#include <cstdint>
+#include <bitset>
+#include <cstddef>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -9,14 +10,24 @@
 
 namespace kith {
 using NameSet = std::set<std::string>;
-using Roots = std::uint64_t;
-constexpr Roots kSharedRoot = Roots{1} << 63;
+constexpr std::size_t kMostParameters = 32;
+constexpr std::size_t kSharedRoot = 2 * kMostParameters;
+using Roots = std::bitset<kSharedRoot + 1>;
+
+struct Reach {
+    Roots self;
+    Roots inside;
+
+    Roots all() const { return self | inside; }
+    bool operator==(const Reach&) const = default;
+};
 
 struct Effects {
     NameSet readsGlobals;
     NameSet writesGlobals;
-    Roots changes = 0;
-    Roots returns = 0;
+    Roots changes;
+    Roots stores;
+    Reach returns;
     std::string blocked;
     bool waits = false;
 
@@ -25,7 +36,8 @@ struct Effects {
 
 struct RootScope {
     const Function* function = nullptr;
-    std::unordered_map<std::string, Roots> names;
+    std::unordered_map<std::string, Reach> names;
+    Roots stored;
 };
 
 struct ContentChange {
@@ -33,7 +45,7 @@ struct ContentChange {
     const Expr* container = nullptr;
     const Stmt* assignment = nullptr;
     std::string through;
-    Roots roots = 0;
+    Roots roots;
 };
 
 class EffectTable {
@@ -50,7 +62,10 @@ public:
 
 private:
     Effects scan(const Function& function) const;
-    Roots rootsOf(const RootScope& scope, const Expr& expression) const;
+    Reach reachOf(const RootScope& scope, const Expr& expression) const;
+    Reach reachOfCall(const RootScope& scope, const Expr& call) const;
+    Roots throughCall(const RootScope& scope, const Expr& call, const Roots& roots) const;
+    Roots storedBy(const RootScope& scope, const Stmt& statement) const;
     void addCallChanges(const RootScope& scope, const Expr& call,
                         std::vector<ContentChange>& changes) const;
 

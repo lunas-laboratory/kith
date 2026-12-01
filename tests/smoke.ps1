@@ -74,6 +74,10 @@ Invoke-KithCase "maps"     -Expected @("bob: 42 size: 3", "has: 1 0 get: -1", "a
                                        "prices: 2.250000000 3.500000000 1.000000000", "notes: filled",
                                        "many: 4975 41610885000 0 0 90601", "built key: 1", "exit: 1",
                                        "run: 7", "first", "second", "code: 0", "output: [captured] empty: []")
+Invoke-KithCase "nested"   -Expected @("grid: 81 40 3", "words: bc", "matrix: 1.000000000 0.500000000", "ada: roll 2 7 0",
+                                       "a=apple+avocado b=bean+beet c=corn", "pear 6 0 1", "same list: 102 99 102 5", "slots: 5 0 77 new",
+                                       "tree: 10 1", "decimals: 1.000000000 3.000000000 1.000000000 2.500000000 0.000000000",
+                                       "values: 1.000000000 1.500000000 2.000000000", "deep: 84", "parts: 2 4 9 4 2", "step0 step1", "together: 3781 roll499 500 25747")
 Invoke-KithCase "memory"   -Expected @("write: 1111", "read: 77 5 4464 44 77", "floats: 1 1.500000000 1 2.000000000", "find: 1 0", "module: 1 listed: 1", "invalid: 0 0 0", "close: 1 0", "protect: 4 2 4")
 Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "point: 42 210", "labels: n0-n1-n2")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3")
