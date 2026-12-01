@@ -1,0 +1,38 @@
+output.line("args: {sys.args_count()} [{sys.args(1)}] [{sys.args(2)}] [{sys.args(3)}] [{sys.args(-1)}]")
+output.write("name? ")
+name = input.line()
+second = input.line()
+third = input.line()
+output.line("hi {name}, [{second}] [{third}]")
+output.error("to stderr")
+output.line("{sys.cpu() > 0} {sys.hostname().length > 0} {sys.uptime() > 0} {time.now() > 1700000000000}")
+output.line("{time.date().length} {time.clock().length} {time.frequency() > 0}")
+ticks = time.ticks()
+nanos = time.nanos()
+micros = time.micros()
+sleep(0.02)
+output.line("{time.ticks() > ticks} {time.nanos() - nanos >= 15000000} {time.micros() - micros >= 15000}")
+small = 0
+high = 0
+for i = 0 to 1000 {
+    n = rand.int(1, 6)
+    f = rand.float()
+    if n < 1 || n > 6 || f < 0.0 || f >= 1.0 {
+        small += 1
+    }
+    if n == 6 {
+        high += 1
+    }
+}
+output.line("random: {small} {high > 100 && high < 240} {rand.int(5, 2)} {rand.int(4, 4)}")
+output.line("{net.resolve("127.0.0.1")} [{net.resolve("name.invalid")}] {net.connect("127.0.0.1", 1)}")
+output.line("{net.send(999, "x")} [{net.recv(999)}] {net.close(999)} {net.accept(0)}")
+server = net.listen(18477)
+client = net.connect("127.0.0.1", 18477)
+peer = net.accept(server)
+output.line("{net.send(client, "ping")} {net.recv(peer)} {net.reply(peer, "pong") > 4} {string.ends_with(net.recv(client), "pong")} {net.close(client)}{net.close(server)}")
+output.line("{sys.exec("{sys.args(2)}") != 0} {process.current_id() > 0} {os.run("exit 4")} [{os.output("echo out")}]")
+time.start(0_s)
+time.stop()
+sys.exit(21)
+output.line("never printed")

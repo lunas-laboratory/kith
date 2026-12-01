@@ -729,7 +729,8 @@ The timer's physical resolution depends on Windows and the hardware; more decima
 
 ## Draw and color
 
-Import with `#use draw`. Drawing goes to a transparent top-most overlay. The hot
+Import with `#use draw`. The module is only available when building for
+Windows. Drawing goes to a transparent top-most overlay. The hot
 path keeps colors as packed `AARRGGBB` integers — no heap, no string parse at
 draw time.
 

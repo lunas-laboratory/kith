@@ -444,7 +444,7 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
     if (!retainedOptimizedIr.empty()) {
         if (!runTool(clang,
                      {"-target", "x86_64-pc-windows-msvc", "-Wno-override-module",
-                      "-mno-stack-arg-probe", "-x", "ir", optimizationFlag, "-S", "-emit-llvm",
+                      "-mno-stack-arg-probe", "-msse4.1", "-x", "ir", optimizationFlag, "-S", "-emit-llvm",
                       irInput.string(), "-o", retainedOptimizedIr.string()},
                      "Clang LLVM optimization pipeline"))
             return false;
@@ -454,7 +454,7 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
     const fs::path object = tempDirectory / "program-llvm.obj";
     if (!runTool(clang,
                  {"-target", "x86_64-pc-windows-msvc", "-Wno-override-module",
-                  "-mno-stack-arg-probe", "-x", "ir", optimizationFlag, "-c", compileIr.string(),
+                  "-mno-stack-arg-probe", "-msse4.1", "-x", "ir", optimizationFlag, "-c", compileIr.string(),
                   "-o", object.string()},
                  "Clang LLVM IR backend"))
         return false;

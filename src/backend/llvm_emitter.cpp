@@ -58,8 +58,8 @@ std::string LlvmEmitter::emit(const Program& program) {
             function.name == "main" ? ValueType::Integer : function.returnType;
         functionNames_.insert(function.name);
     }
-    if (processModuleActive_ && portableTarget()) {
-        error_ = "the process module (#use process) is only available on Windows targets.";
+    if (drawModuleActive_ && portableTarget()) {
+        error_ = "the draw module (#use draw) is only available on Windows targets.";
         return {};
     }
     for (const auto& function : program.functions) emitFunction(function);
@@ -7358,7 +7358,8 @@ entry:
 look:
   %mode.pointer = getelementptr inbounds [144 x i8], ptr %buffer, i64 0, i64 24
   %mode = load i32, ptr %mode.pointer, align 4
-  %is.dir = icmp eq i32 %mode, 16384
+  %kind = and i32 %mode, 61440
+  %is.dir = icmp eq i32 %kind, 16384
   %flags = select i1 %is.dir, i32 16, i32 32
   ret i32 %flags
 bad:
@@ -7454,8 +7455,14 @@ entry:
 
 define internal void @GetSystemTimeAsFileTime(ptr %out) {
 entry:
-  %now = call i64 @kith_shim_nanos()
-  %hundreds = udiv i64 %now, 100
+  %clock = alloca [2 x i64], align 8
+  %read = call i64 @clock_gettime(i32 0, ptr %clock)
+  %seconds = load i64, ptr %clock, align 8
+  %nanos.slot = getelementptr inbounds [2 x i64], ptr %clock, i64 0, i64 1
+  %nanos = load i64, ptr %nanos.slot, align 8
+  %whole = mul i64 %seconds, 10000000
+  %part = udiv i64 %nanos, 100
+  %hundreds = add i64 %whole, %part
   %bias = add i64 %hundreds, 116444736000000000
   store i64 %bias, ptr %out, align 8
   ret void

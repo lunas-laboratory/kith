@@ -38,7 +38,8 @@ sources=(
     src/backend/llvm_commands.cpp
 )
 
-"$cxx" -std=c++20 -O2 -w "${sources[@]}" -o kith
+read -r -a extra <<<"${KITH_CXXFLAGS:-}"
+"$cxx" -std=c++20 -O2 -w "${extra[@]}" "${sources[@]}" -o kith
 echo "built $root/kith"
 
 bin_dir="$HOME/.local/bin"

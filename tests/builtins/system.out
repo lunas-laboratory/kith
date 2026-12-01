@@ -1,0 +1,10 @@
+args: 3 [hello world] [no_such_program_kith] [] []
+name? hi Ada, [two words] []
+1 1 1 1
+10 8 1
+1 1 1
+random: 0 1 5 4
+127.0.0.1 [] 0
+0 [] 0 0
+4 ping 1 1 11
+1 1 4 [out]

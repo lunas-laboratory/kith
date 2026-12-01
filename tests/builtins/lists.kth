@@ -1,0 +1,13 @@
+numbers = [1, 2, 3]
+numbers = array.concat(numbers, [4, 5])
+last = array.pop(numbers)
+part = array.slice(numbers, 1, 2)
+output.line("{last} {numbers.length} {part.length} {part[0]}{part[1]} {array.slice(numbers, 9, 2).length}")
+empty = array(0)
+words = ["a"]
+first = array.pop(words)
+output.line("{array.pop(empty)} {first} [{array.pop(words)}] {array(3, 1.5).length}")
+output.line("{read(numbers, 2)} {write(numbers, 2, 30)} {numbers[2]}")
+scores = map.new()
+scores["a"] = 5
+output.line("{scores.length} {scores.has("a")} {scores.keys()[0]} {scores.values()[0]} {scores.get("b", 9)} {scores.remove("a")} {scores.length}")

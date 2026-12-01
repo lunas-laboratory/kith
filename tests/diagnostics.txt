@@ -1,0 +1,563 @@
+=== K002
+x = 99999999999999999999
+
+=== K002
+x = 0x11112222333344445
+
+=== K003
+x = "open
+
+=== K004
+x = "\q"
+
+=== K005
+x = "open
+
+=== K006
+x = 5 @ 3
+
+=== K007
+x = 0x
+
+=== K007
+x = 0b12
+
+=== K008
+#include thing
+x = 1
+
+=== K009
+#use
+x = 1
+
+=== K010
+#use nothing
+x = 1
+
+=== K011
+#use "file.kth
+x = 1
+
+=== K011
+#use ""
+x = 1
+
+=== K012
+x = 1
+/* open
+
+=== K101
+func f( {
+}
+x = 1
+
+=== K103
+fixed A = 1
+
+=== K104
+x = 1
+output.line("{x x}")
+
+=== K105
+x = * 2
+
+=== K106
+output.line("{1")
+
+=== K112
+x = 1
+func f() {
+    return 1
+}
+
+=== K112
+x = 1
+struct P {
+    a
+}
+
+=== K113
+func main() {
+    output.line(1)
+}
+x = 1
+
+=== K114
+struct P {
+}
+x = 1
+
+=== K115
+#use "./part.kth"
+x = 1
+--- part.kth
+func main() {
+    output.line(1)
+}
+
+=== K116
+#use "./part.kth"
+x = 1
+--- part.kth
+y = 1
+
+=== K117
+#use "./part.kth"
+x = 1
+--- part.kth
+#use "./main.kth"
+func f() {
+    return 1
+}
+
+=== K118
+#use "./missing.kth"
+x = 1
+
+=== K119
+func f() {
+    return 0
+}
+n = [1]
+n[f()] += 1
+
+=== K120
+func f() {
+    return 0
+}
+f() += 1
+
+=== K121
+x = 1
+match x {
+}
+
+=== K122
+x = 1
+match x {
+    else { }
+    1 { }
+}
+
+=== K123
+#use "./part.kth"
+x = 1
+--- part.kth
+fixed A = sys.cpu()
+
+=== K124
+count = 1
+global count
+
+=== K125
+x = 0
+while x < 3 together {
+    x += 1
+}
+
+=== K201
+func f() {
+    return 1
+}
+func f() {
+    return 2
+}
+x = f()
+
+=== K202
+func f(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33) {
+    return 1
+}
+x = 1
+
+=== K203
+func f() {
+    return 1
+}
+
+=== K204
+func f(a, a) {
+    return a
+}
+x = f(1, 2)
+
+=== K205
+output.line(missing)
+
+=== K206
+if sys.args_count() > 5 {
+    x = 1
+}
+output.line(x)
+
+=== K207
+x = sys.cpu(1)
+
+=== K209
+x = nothing_here(1)
+
+=== K210
+func f(a) {
+    return a
+}
+x = f(1, 2)
+
+=== K211
+fixed x = sys.cpu()
+x = 2
+
+=== K211
+fixed A = 1
+A = 2
+x = A
+
+=== K212
+x = sys.cpu()
+fixed x = sys.cpu()
+
+=== K217
+x = 1
+x = "text"
+
+=== K217
+l = [1, 2]
+l[0] = "text"
+
+=== K217
+l = [1]
+l = array.push(l, "text")
+
+=== K218
+sleep("long")
+
+=== K218
+x = rand.int("a", 2)
+
+=== K219
+x = "a" + "b"
+
+=== K220
+func f(a) {
+    if a {
+        return 1
+    }
+    return "text"
+}
+x = f(1)
+
+=== K221
+repeat 1.5 {
+    output.line(1)
+}
+
+=== K222
+x = 5.5 % 2
+
+=== K224
+time.start(5)
+
+=== K225
+p = memory.allocate(8)
+memory.protect(p, 8, noaccess, execute)
+
+=== K226
+#use process
+x = open("a", "b")
+
+=== K227
+#use process
+x = close("a")
+
+=== K227
+while "text" {
+    output.line(1)
+}
+
+=== K228
+#use process
+x = open(5)
+
+=== K229
+x = open("game")
+
+=== K230
+#use draw
+x = color(1, 2)
+
+=== K231
+x = color(1, 2, 3)
+
+=== K232
+#use draw
+draw.target(5)
+
+=== K233
+#use draw
+draw.attach(1)
+
+=== K234
+x = array(1.5)
+
+=== K234
+x = array(1, 2, 3)
+
+=== K235
+x = array.push(1, 2)
+
+=== K235
+x = read(5, 1)
+
+=== K236
+x = [1, "text"]
+
+=== K237
+x = 5
+output.line(x.length)
+
+=== K237
+x = 5
+output.line(x.name)
+
+=== K238
+x = "a" && 1
+
+=== K239
+break
+
+=== K239
+continue
+
+=== K240
+struct P {
+    a
+    a
+}
+p = P(1, 2)
+
+=== K241
+struct f {
+    a
+}
+func f() {
+    return 1
+}
+x = 1
+
+=== K242
+struct P {
+    a
+}
+struct P {
+    b
+}
+x = 1
+
+=== K243
+struct P {
+    a
+}
+p = P(1)
+output.line(p.b)
+
+=== K244
+struct P {
+    a
+}
+p = P(1, 2)
+
+=== K245
+x = 5
+x.name = 1
+
+=== K246
+x = file.read(5)
+
+=== K246
+x = os.run(5)
+
+=== K246
+x = env.get(5)
+
+=== K247
+x = string.length(5)
+
+=== K247
+x = string.join("a", "b")
+
+=== K248
+x = math.sqrt("text")
+
+=== K249
+for i = 0 {
+    output.line(i)
+}
+
+=== K250
+x = 5
+output.line(x[0])
+
+=== K250
+x = [1]
+output.line(x["a"])
+
+=== K251
+x = 1.5 & 1
+
+=== K251
+x = ~1.5
+
+=== K252
+x = int("5")
+
+=== K252
+x = float("5")
+
+=== K253
+fixed A = 1 / 0
+x = A
+
+=== K253
+fixed A = B
+fixed B = A
+x = A
+
+=== K254
+fixed A = 1
+fixed A = 2
+x = A
+
+=== K255
+fixed N = 1
+func f(N) {
+    return N
+}
+x = f(1)
+
+=== K256
+func f(count) {
+    global count
+    return 1
+}
+count = 1
+x = f(2)
+
+=== K257
+func f() {
+    global nope
+}
+x = 1
+f()
+
+=== K258
+func add() {
+    count += 1
+}
+count = 0
+add()
+
+=== K259
+func show() {
+    output.line(count)
+}
+show()
+count = 0
+
+=== K260
+a = 0
+for i = 0 to 9 together {
+    a = a * 2 + i
+}
+
+=== K260
+total = 0
+for i = 0 to 9 together {
+    total += i
+    output.line(total)
+}
+
+=== K261
+for i = 0 to 9 together {
+    break
+}
+
+=== K261
+func f() {
+    for i = 0 to 9 together {
+        return 1
+    }
+    return 0
+}
+x = f()
+
+=== K262
+l = array(10)
+for i = 0 to 9 together {
+    l[i + 1] = l[i]
+}
+
+=== K262
+m = {}
+for i = 0 to 9 together {
+    m[i] = i
+}
+
+=== K263
+func add(n) {
+    global t
+    t += n
+}
+t = 0
+for i = 0 to 9 together {
+    add(i)
+}
+
+=== K264
+func ask() {
+    return input.line()
+}
+for i = 0 to 9 together {
+    x = ask()
+}
+
+=== K265
+for i = 0 to 2.5 together {
+    output.line(i)
+}
+
+=== K266
+for i = 0 to 9 together {
+    i = 3
+}
+
+=== K267
+func first(l) {
+    return l[0]
+}
+output.line(first([1]))
+output.line(first(["a"]))
+
+=== K268
+m = {"a": 1}
+m[5] = 2
+
+=== K268
+m = {"a": 1}
+m["b"] = "text"
+
+=== K269
+x = 5
+y = x.has(3)
+
+=== K267
+func show(a) {
+    output.line(a)
+}
+show(5)
+show("text")
+
+=== K217
+struct P {
+    a
+}
+p = P(1)
+p.a = "text"

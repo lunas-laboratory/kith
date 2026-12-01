@@ -1,0 +1,5 @@
+output.line("{file.write("one.txt", "hello")} {file.append("one.txt", " world")} {file.read("one.txt")} {file.size("one.txt")}")
+output.line("{file.copy("one.txt", "two.txt")} {file.read("two.txt")} {file.rename("two.txt", "three.txt")} {file.exists("two.txt")}{file.exists("three.txt")}")
+output.line("{file.isdir(".")} {file.isdir("one.txt")} {file.size("none")} [{file.read("none")}] {file.copy("none", "x")}{file.rename("none", "x")}{file.remove("none")}")
+output.line("{file.lines("one.txt").length} {file.list("nowhere").length} {file.remove("one.txt")}{file.remove("three.txt")}{file.exists("one.txt")}")
+output.line("{env.set("KITH_TEST_VALUE", "on")} {env.get("KITH_TEST_VALUE")} [{env.get("KITH_NOT_SET")}]")

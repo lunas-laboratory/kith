@@ -1,0 +1,41 @@
+func roll() {
+    return rand.int(1, 6)
+}
+
+hits = 0
+rolls = []
+best = 0
+where = 0
+grid = array(4000)
+text = ""
+weights = {1: 2, 2: 3, 3: 5}
+for i = 0 to 4000 together {
+    r = roll()
+    hits += r * weights.get(r, 1)
+    if r * i > best {
+        best = r * i
+        where = i
+    }
+    grid[i] = r
+    if i % 400 == 0 {
+        rolls = array.push(rolls, r)
+        output.line("at {i}")
+        output.error("note {i}")
+        text = string.concat(text, "{i},")
+        saved = file.append("races.log", "{i}\n")
+        names = file.list(".")
+    }
+}
+repeat 30 {
+    for k = 0 to 3000 together {
+        hits += k * k % 7
+        if k % 1000 == 0 {
+            output.line("k {k}")
+        }
+    }
+}
+for n = 0 to 100 together {
+    sleep(0.001)
+    hits += 1
+}
+output.line("{hits} {best} {where} {rolls.length} {text} {file.lines("races.log").length}")

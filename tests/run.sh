@@ -17,7 +17,7 @@ run_case() {
     shift
     local source="$root/tests/cases/$name.kth"
     local exe="$out/${name//\//-}"
-    if ! ./kith --build "$source" -out "$exe" --force >"$out/$name.log" 2>&1; then
+    if ! ./kith --build "$source" -out "$exe" --force --opt-level "${KITH_OPT:-O2}" >"$out/$name.log" 2>&1; then
         echo "[FAIL] $name (compile)"
         cat "$out/$name.log"
         failures=$((failures + 1))
