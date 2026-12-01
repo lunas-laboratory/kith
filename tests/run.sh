@@ -46,7 +46,7 @@ run_case control "n: 8" "total: 207" "either: 1"
 run_case loops "sum: 10" "odds: 5" "walk: 6"
 run_case arrays "first: 10" "second: 99" "filled0: 7" "walk: 139"
 run_case strings "joined: hello!" "head: hello" "ordered: -1" \
-    "label: items: 3, ratio: 1.500000000, tag: hello (40)"
+    "label: items: 3, ratio: 1.500000000, tag: hello (40)" "rows: 4 one|two||four" "file rows: 3 a|b|c"
 run_case math "sqrt: 3.000000000" "sin90: 1.000000000" "pi_value: 3.14"
 run_case structs "x: 10" "y2: 99" "speed: 1.500000000"
 run_case files "write: 1" "text: hello" "missing: 0" "listed: 1" "cpu known: 1"
@@ -58,6 +58,11 @@ run_case compound "total: 5" "element: 43" "steps: 12" "int: 3 -3" "float: 3.500
     "saturate: 9223372036854775807"
 run_case globals "visits: 2" "hello, ada and 2 more" "origin.x: 6 scale: 5.000000000" "calls: 5" \
     "shadow: 100 total: 7" "numbers: 2 4 6"
+run_case maps "bob: 42 size: 3" "has: 1 0 get: -1" "ada=36 bob=42 cleo=29" "remove: 1 0" \
+    "order: bob,cleo,ada" "words: 3 2 1" "prices: 2.250000000 3.500000000 1.000000000" \
+    "notes: filled" "many: 4975 41610885000 0 0 90601" "built key: 1" "exit: 1" "run: 7" \
+    "first" "second" "code: 0" "output: [captured] empty: []"
+run_case memory "write: 1111" "read: 77 5 4464 44 77" "floats: 1 1.500000000 1 2.000000000" "find: 1 0" "module: 1 listed: 1" "invalid: 0 0 0" "close: 1 0" "protect: 4 2 4"
 run_case passing "first: ada linus" "sum: 3.500000000" "point: 42 210" "labels: n0-n1-n2"
 run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3"
 
@@ -146,6 +151,9 @@ check_diagnostic K264 'func ask() {\n    return input.line()\n}\nfor i = 0 to 9 
 check_diagnostic K265 'for i = 0 to 2.5 together {\n    output.line(i)\n}\n'
 check_diagnostic K266 'for i = 0 to 9 together {\n    i = 3\n}\n'
 check_diagnostic K267 'func first(l) {\n    return l[0]\n}\noutput.line(first([1]))\noutput.line(first(["a"]))\n'
+check_diagnostic K262 'm = {}\nfor i = 0 to 9 together {\n    m[i] = i\n}\n'
+check_diagnostic K268 'm = {"a": 1}\nm[5] = 2\n'
+check_diagnostic K269 'x = 5\ny = x.has(3)\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'
 
 if [ "$failures" -ne 0 ]; then

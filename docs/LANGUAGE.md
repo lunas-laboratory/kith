@@ -470,6 +470,45 @@ element type.
 
 When `#use process` is active, `read`/`write` still mean process memory if the first argument is a process handle. Pass an array as the first argument to use the array forms.
 
+## Maps
+
+A map looks up values by key. Keys are all text or all whole numbers;
+values are all numbers or all text:
+
+~~~kith
+ages = {"ada": 36, "bob": 41}
+ages["cleo"] = 29
+output.line(ages["bob"])
+
+for name in ages {
+    output.line("{name} is {ages[name]}")
+}
+
+counts = {}
+for word in ["tea", "cake", "tea"] {
+    counts[word] = counts.get(word, 0) + 1
+}
+~~~
+
+| Call | Result |
+|------|--------|
+| `ages["bob"]` | the value; a missing key stops the program and shows the file and line |
+| `ages["bob"] = 42` | adds or replaces a value |
+| `ages.get("zoe", 0)` | the value, or the second argument when the key is missing |
+| `ages.has("zoe")` | `1` when the key exists, else `0` |
+| `ages.remove("bob")` | `1` when a key was removed, else `0` |
+| `ages.keys()` / `ages.values()` | new lists, in the order the keys were added |
+| `ages.length` | number of keys |
+
+Looping goes through the keys as they were when the loop started. These
+calls work on a variable, so store a returned map in one first. Variables
+named `string`, `file`, `env` or `map` cannot use them, because those names
+belong to built-ins.
+
+Assigning a map to another variable or passing it to a function shares the
+same map. Maps cannot be stored in lists, structs or other maps yet (K268).
+In a `together` loop, rounds may read a shared map but not change it (K262).
+
 ## Structs
 
 A struct declares a fixed set of named fields. Field types are inferred from
@@ -762,9 +801,9 @@ the point is behind the camera. `draw.box` draws four lines in one call.
 
 ## Process information
 
-Import the process module with `#use process`. It maps the Windows process
-APIs and is only available when building for Windows; other targets report
-an error instead of building. Without the directive, the process
+Import the process module with `#use process`. It works on Windows and
+on x86-64 Linux (kernel 5.3 or newer), with the same functions and results;
+see "Process memory on Linux" for the differences. Without the directive, the process
 names below are rejected with a diagnostic that names the missing module, so a
 program cannot silently call into the module by accident.
 
@@ -804,7 +843,7 @@ handling one obvious call, the same way `array(n)` keeps allocation to one
 call.
 
 Running a child process is one call too. `sys.exec(command)` starts the
-program directly — no shell in between — waits for it, and returns its exit
+program (directly on Windows, through `sh` on Linux), waits for it, and returns its exit
 code, or `-1` when the program could not start:
 
 ~~~kith
@@ -812,7 +851,30 @@ code = sys.exec("cmd /c exit 42")
 output.line("child said: {code}")
 ~~~
 
-The window stays hidden while the child runs, so backend tools and build
+`os.run(command)` runs any terminal command, waits for it and returns its
+exit code. It uses the system shell (`sh` on Linux, `cmd` on Windows), so
+pipes, `&&` and shell commands such as `dir` work. Input and output are
+connected to the terminal as usual:
+
+~~~kith
+code = os.run("git status")
+os.run("echo one && echo two")
+~~~
+
+`os.output(command)` works the same way, but returns what the command
+printed as text, without line breaks at the end. Error messages still go to
+the terminal:
+
+~~~kith
+branch = os.output("git branch --show-current")
+~~~
+
+Commands differ between systems. Each call starts a new shell, so `cd` does
+not affect the next one. Never build a command from text you do not trust,
+such as a web request: the shell would run whatever it contains. In a
+`together` loop, command output appears as it happens, not in loop order.
+
+With `sys.exec`, the window stays hidden while the child runs, so backend tools and build
 scripts stay quiet. Quote program paths with spaces the same way as on the
 command line; shell builtins such as `dir` need an explicit `cmd /c` front,
 because no shell expands them otherwise.
@@ -1128,9 +1190,31 @@ A program function with the same name always wins: declaring `func read64(a, b)`
 shadows the intrinsic for that program, which keeps existing code working when the
 module is imported later.
 
+### Process memory on Linux
+
+The module uses normal Linux system calls and follows the system's
+permission rules:
+
+- Many systems set `kernel.yama.ptrace_scope` to `1`. A program can then
+  access its own memory, programs it started itself, and programs that allow
+  it. For any other program, `open` returns `0` unless Kith runs as root or
+  with the `CAP_SYS_PTRACE` capability.
+- `open` also returns `0` when only stopping the program would be allowed.
+- Linux shortens program names to 15 characters, so Kith also compares the
+  executable's file name and the start command. This finds long names, and
+  usually Windows programs running in Wine or Proton.
+- Use Linux module names, such as `"libc.so.6"`. A module's size runs from
+  its first to its last mapping of the file.
+- Before a write or `kill`, Kith checks that the handle still belongs to the
+  same process. Reads skip this check.
+- `read` and `write` take their width from the executable file. 32-bit
+  Windows programs started by a 64-bit Wine count as 64-bit, so use
+  `read32` and `write32` for them.
+- Pattern search skips unreadable memory inside the region.
+
 ### Limits
 
-The module is a thin mapping of the Windows APIs, so the usual rules of remote
+The module is a thin layer over system calls, so the usual rules of remote
 memory apply. Reading an address that is not mapped returns zero, but writing
 into executable or read-only memory of a live process fails like it would for any
 other caller. Processes that forbid the requested access, such as most protected
@@ -1168,9 +1252,9 @@ written = memory.write_string(buf, "Kith")
 
 `memory.read_string(address)` copies bytes up to the first NUL (at most 64 KiB) into a fresh heap string; an unterminated region reads as `""`. `memory.write_string(address, text)` copies the text plus its terminator and returns the byte count without it. The destination needs room for the text plus one terminator byte.
 
-`memory.protect(address, bytes, read)`, `memory.protect(address, bytes, execute)`, and `memory.protect(address, bytes, read, write)` change page permissions through Windows `VirtualProtect`. Other accepted mode names are `write` and `noaccess`. The function returns 1 on success and 0 on failure. Protection changes apply to whole memory pages, not just the exact byte range.
+`memory.protect(address, bytes, read)`, `memory.protect(address, bytes, execute)`, and `memory.protect(address, bytes, read, write)` change page permissions (`VirtualProtect` on Windows, `mprotect` on Linux). Other accepted mode names are `write` and `noaccess`. The function returns 1 on success and 0 on failure. Protection changes apply to whole memory pages, not just the exact byte range.
 
-`memory.info(address)` reads the current page protection back through `VirtualQuery` — `4` for ordinary read/write heap memory, `2` for read-only pages, `16` for executable code — or `0` when the address cannot be queried at all. It pairs with `protect` to check a change landed:
+`memory.info(address)` reads the current page protection back, with the same numbers on Windows and Linux — `4` for ordinary read/write heap memory, `2` for read-only pages, `16` for executable code — or `0` when the address cannot be queried at all. It pairs with `protect` to check a change landed:
 
 ~~~kith
 buf = memory.allocate(64)

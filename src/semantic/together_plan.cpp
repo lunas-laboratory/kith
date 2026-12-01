@@ -455,6 +455,7 @@ void LoopPlanner::checkContentChanges() {
         if (change.roots == 0) continue;
         const Expr* target = change.assignment ? change.assignment->target.get() : nullptr;
         const bool ownSlot = target && target->kind == Expr::Kind::Index &&
+            change.container->type == ValueType::Array &&
             change.container->kind == Expr::Kind::Name && !private_.count(change.container->text) &&
             !combined_.count(change.container->text);
         if (ownSlot) {

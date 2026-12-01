@@ -7,7 +7,7 @@
 namespace kith {
 enum class TokenKind {
     End, Newline, Identifier, Integer, Float, String, Directive,
-    LeftBrace, RightBrace, LeftParen, RightParen, LeftBracket, RightBracket, Comma, Dot, Semicolon,
+    LeftBrace, RightBrace, LeftParen, RightParen, LeftBracket, RightBracket, Comma, Dot, Semicolon, Colon,
     Plus, Minus, Star, Slash, Percent,
     Equal, EqualEqual, Bang, BangEqual, AmpAmp, PipePipe,
     Less, LessEqual, Greater, GreaterEqual,

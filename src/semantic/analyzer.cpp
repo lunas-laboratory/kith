@@ -151,15 +151,18 @@ void Analyzer::setSlotType(Function& function, int slot, ValueType type) {
 void Analyzer::setSlotElementType(Function& function, int slot, ValueType elementType) {
     if (slot < 0 || static_cast<std::size_t>(slot) >= function.slotElementTypes.size()) return;
     auto& stored = function.slotElementTypes[static_cast<std::size_t>(slot)];
-    if (stored == ValueType::Unknown && elementType != ValueType::Unknown) {
+    const bool widen = stored == ValueType::Integer && elementType == ValueType::Float &&
+        function.slotTypes[static_cast<std::size_t>(slot)] == ValueType::Map;
+    if ((stored == ValueType::Unknown && elementType != ValueType::Unknown) || widen) {
         stored = elementType;
         typesChanged_ = true;
     }
 }
 
 void Analyzer::setSlotDetails(Function& function, int slot, const Expr& value) {
-    if (value.type == ValueType::Array) setSlotElementType(function, slot, value.elementType);
-    if (value.type == ValueType::Struct) setSlotStructName(function, slot, value.structName);
+    if (value.type == ValueType::Array || value.type == ValueType::Map)
+        setSlotElementType(function, slot, value.elementType);
+    if (value.type == ValueType::Struct || value.type == ValueType::Map) setSlotStructName(function, slot, value.structName);
 }
 
 void Analyzer::setSlotStructName(Function& function, int slot, const std::string& structName) {
@@ -219,12 +222,16 @@ void Analyzer::setReturnType(Function& function, ValueType type) {
 
 void Analyzer::setReturnValue(Function& function, Expr& value) {
     setReturnType(function, inferExpression(function, value));
-    if (value.type == ValueType::Array && function.returnElementType == ValueType::Unknown &&
-        value.elementType != ValueType::Unknown) {
+    const bool widen = value.type == ValueType::Map &&
+        function.returnElementType == ValueType::Integer && value.elementType == ValueType::Float;
+    if ((value.type == ValueType::Array || value.type == ValueType::Map) &&
+        ((function.returnElementType == ValueType::Unknown &&
+          value.elementType != ValueType::Unknown) || widen)) {
         function.returnElementType = value.elementType;
         typesChanged_ = true;
     }
-    if (value.type == ValueType::Struct && function.returnStructName.empty() &&
+    if ((value.type == ValueType::Struct || value.type == ValueType::Map) &&
+        function.returnStructName.empty() &&
         !value.structName.empty()) {
         function.returnStructName = value.structName;
         typesChanged_ = true;
@@ -252,7 +259,16 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 1;
         return true;
     }
-    if (name == "int" || name == "float") {
+    if (name == "_kith.syscall") {
+        arity = 7;
+        return true;
+    }
+    if (name == "_kith.table") {
+        arity = 0;
+        return true;
+    }
+    if (name == "int" || name == "float" || name == "_kith.bits" || name == "_kith.bits32" ||
+        name == "_kith.value" || name == "_kith.value32") {
         arity = 1;
         return true;
     }
@@ -269,7 +285,7 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 0;
         return true;
     }
-    if (name == "sys.args" || name == "sys.exec" || name == "net.resolve" ||
+    if (name == "sys.args" || name == "sys.exec" || name == "os.run" || name == "os.output" || name == "_kith.fail" || name == "net.resolve" ||
         name == "net.recv" || name == "net.close" || name == "net.listen" ||
         name == "net.accept" || name == "sys.open") {
         arity = 1;
@@ -444,10 +460,10 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             }
             const std::size_t index = static_cast<std::size_t>(found->second);
             expression.type = function.slotTypes[index];
-            if (expression.type == ValueType::Array &&
+            if ((expression.type == ValueType::Array || expression.type == ValueType::Map) &&
                 index < function.slotElementTypes.size())
                 expression.elementType = function.slotElementTypes[index];
-            if (expression.type == ValueType::Struct &&
+            if ((expression.type == ValueType::Struct || expression.type == ValueType::Map) &&
                 index < function.slotStructNames.size())
                 expression.structName = function.slotStructNames[index];
             return expression.type;
@@ -499,7 +515,9 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
         case Expr::Kind::Index: {
             inferExpression(function, *expression.left);
             inferExpression(function, *expression.right);
-            if (expression.left->type == ValueType::Array) {
+            if (expression.left->type == ValueType::Map)
+                learnMap(function, *expression.left, expression.right->type, ValueType::Unknown);
+            if (expression.left->type == ValueType::Array || expression.left->type == ValueType::Map) {
                 expression.elementType = expression.left->elementType;
                 expression.type = expression.elementType == ValueType::Unknown
                     ? ValueType::Integer : expression.elementType;
@@ -542,6 +560,15 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             for (auto& argument : expression.arguments)
                 arguments.push_back(inferExpression(function, *argument));
 
+            if (inferMapCall(function, expression)) return expression.type;
+            if (expression.text == "_kith.value" || expression.text == "_kith.value32")
+                return expression.type = ValueType::Float;
+            if (expression.text == "_kith.syscall" || expression.text == "_kith.table" ||
+                expression.text == "_kith.bits" || expression.text == "_kith.bits32")
+                return expression.type = ValueType::Integer;
+            if (expression.text == "os.output") return expression.type = ValueType::String;
+            if (expression.text == "os.run" || expression.text == "_kith.fail")
+                return expression.type = ValueType::Integer;
             if (expression.text == "int") return expression.type = ValueType::Integer;
             if (expression.text == "float") return expression.type = ValueType::Float;
             if (expression.text == "compiler.black_box")
@@ -732,6 +759,9 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
                 if (slot != target.slots.end()) {
                     setSlotType(target, slot->second, target.parameterTypes[i]);
                     setSlotDetails(target, slot->second, *expression.arguments[i]);
+                    const auto index = static_cast<std::size_t>(slot->second);
+                    learnDetails(function, *expression.arguments[i],
+                                 target.slotElementTypes[index], target.slotStructNames[index]);
                 }
             }
             expression.type = target.returnType;
@@ -751,6 +781,10 @@ void Analyzer::inferStatements(Function& function, const std::vector<StmtPtr>& s
                 if (statement->target) {
                     inferExpression(function, *statement->target);
                     const auto valueType = inferExpression(function, *statement->expression);
+                    if (statement->target->kind == Expr::Kind::Index &&
+                        statement->target->left->type == ValueType::Map)
+                        learnMap(function, *statement->target->left,
+                                 statement->target->right->type, valueType);
                     if (statement->target->kind == Expr::Kind::Member &&
                         statement->target->left &&
                         statement->target->left->type == ValueType::Struct &&
@@ -761,14 +795,23 @@ void Analyzer::inferStatements(Function& function, const std::vector<StmtPtr>& s
                     }
                     break;
                 }
-                const auto type = inferExpression(function, *statement->expression);
+                auto type = inferExpression(function, *statement->expression);
+                if (type == ValueType::Map && statement->name.rfind("_kith_in_arr_", 0) == 0) {
+                    auto keys = std::make_unique<Expr>();
+                    keys->kind = Expr::Kind::Call;
+                    keys->text = "map.keys";
+                    keys->pos = statement->expression->pos;
+                    keys->arguments.push_back(std::move(statement->expression));
+                    statement->expression = std::move(keys);
+                    type = inferExpression(function, *statement->expression);
+                }
                 const auto slot = function.slots.find(statement->name);
                 if (slot != function.slots.end()) {
                     setSlotType(function, slot->second, type);
-                    if (type == ValueType::Array)
-                        setSlotElementType(function, slot->second, statement->expression->elementType);
-                    if (type == ValueType::Struct)
-                        setSlotStructName(function, slot->second, statement->expression->structName);
+                    setSlotDetails(function, slot->second, *statement->expression);
+                    if (statement->expression->text == "map.new")
+                        statement->expression->elementType =
+                            function.slotElementTypes[static_cast<std::size_t>(slot->second)];
                 }
                 break;
             }
@@ -914,6 +957,94 @@ bool differentElements(ValueType expected, ValueType actual) {
 }
 }
 
+void Analyzer::learnDetails(Function& function, const Expr& target, ValueType elementType,
+                            const std::string& structName) {
+    const auto slot = function.slots.find(target.text);
+    if (target.kind != Expr::Kind::Name || slot == function.slots.end()) return;
+    Expr details;
+    details.type = target.type;
+    details.elementType = elementType;
+    details.structName = structName;
+    setSlotDetails(function, slot->second, details);
+}
+
+void Analyzer::learnMap(Function& function, const Expr& map, ValueType key, ValueType value) {
+    const bool storable = numeric(value) || value == ValueType::String;
+    learnDetails(function, map, storable ? value : ValueType::Unknown,
+                 key == ValueType::String ? "text" : key == ValueType::Integer ? "number" : "");
+}
+
+bool Analyzer::inferMapCall(Function& function, Expr& call) {
+    if (call.text.rfind("map.", 0) != 0) return false;
+    auto& arguments = call.arguments;
+    if (call.text == "map.new") {
+        call.type = ValueType::Map;
+        call.elementType = ValueType::Unknown;
+        for (std::size_t i = 1; i < arguments.size(); i += 2)
+            call.elementType = mergeTypes(call.elementType, arguments[i]->type);
+        if (!arguments.empty())
+            call.structName = arguments[0]->type == ValueType::String ? "text"
+                : arguments[0]->type == ValueType::Integer ? "number" : "";
+        return true;
+    }
+    call.type = ValueType::Integer;
+    if (arguments.empty() || arguments[0]->type != ValueType::Map) return true;
+    const Expr& map = *arguments[0];
+    if (call.text == "map.keys" || call.text == "map.values") {
+        call.type = ValueType::Array;
+        call.elementType = call.text == "map.values" ? map.elementType
+            : map.structName == "text" ? ValueType::String
+            : map.structName == "number" ? ValueType::Integer : ValueType::Unknown;
+    } else if (arguments.size() >= 2) {
+        const bool get = call.text == "map.get" && arguments.size() == 3;
+        learnMap(function, map, arguments[1]->type,
+                 get ? arguments[2]->type : ValueType::Unknown);
+        if (get)
+            call.type = map.elementType != ValueType::Unknown ? map.elementType
+                                                              : arguments[2]->type;
+    }
+    return true;
+}
+
+void Analyzer::checkMapKey(const Expr& map, const Expr& key) {
+    const bool text = key.type == ValueType::String;
+    if ((!text && key.type != ValueType::Integer) ||
+        (!map.structName.empty() && map.structName != (text ? "text" : "number")))
+        diagnostics_.error(key.pos, "K268", "This key does not fit the map.",
+            "Use only text keys or only whole-number keys in one map.");
+}
+
+void Analyzer::checkMapValue(const Expr& map, const Expr& value) {
+    const bool storable = numeric(value.type) || value.type == ValueType::String;
+    if (!storable || !compatible(map.elementType, value.type))
+        diagnostics_.error(value.pos, "K268", "This value does not fit the map.",
+            "Keep every value in a map the same: all numbers or all text.");
+}
+
+bool Analyzer::checkMapCall(const Expr& call) {
+    if (call.text.rfind("map.", 0) != 0) return false;
+    const auto& arguments = call.arguments;
+    if (call.text == "map.new") {
+        for (std::size_t i = 0; i + 1 < arguments.size(); i += 2) {
+            checkMapKey(call, *arguments[i]);
+            checkMapValue(call, *arguments[i + 1]);
+        }
+        return true;
+    }
+    const std::size_t want = call.text == "map.get" ? 3
+        : call.text == "map.has" || call.text == "map.remove" ? 2
+        : call.text == "map.keys" || call.text == "map.values" ? 1 : 0;
+    if (want == 0 || arguments.size() != want || arguments[0]->type != ValueType::Map) {
+        diagnostics_.error(call.pos, "K269", "This is not a valid map operation.",
+            "Use name.has(key), name.get(key, default), name.remove(key), name.keys() or "
+            "name.values() on a map.");
+        return true;
+    }
+    if (want >= 2) checkMapKey(*arguments[0], *arguments[1]);
+    if (want == 3) checkMapValue(*arguments[0], *arguments[2]);
+    return true;
+}
+
 void Analyzer::checkArgumentDetails(const Function& target, const Expr& call) {
     for (std::size_t i = 0; i < call.arguments.size(); ++i) {
         const Expr& argument = *call.arguments[i];
@@ -923,6 +1054,14 @@ void Analyzer::checkArgumentDetails(const Function& target, const Expr& call) {
             argument.structName != target.slotStructNames[slot];
         const bool otherList = argument.type == ValueType::Array &&
             differentElements(target.slotElementTypes[slot], argument.elementType);
+        const bool otherMap = argument.type == ValueType::Map &&
+            (differentElements(target.slotElementTypes[slot], argument.elementType) ||
+             (!argument.structName.empty() && argument.structName != target.slotStructNames[slot]));
+        if (otherMap)
+            diagnostics_.error(argument.pos, "K267",
+                "'" + target.name + "' is called with different kinds of maps for '" +
+                    target.parameters[i] + "'.",
+                "Pass maps with the same kind of keys and values in every call.");
         if (otherStruct || otherList)
             diagnostics_.error(argument.pos, "K267",
                 "'" + target.name + "' is called with different kinds of " +
@@ -957,6 +1096,17 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
     }
     if (expression.kind == Expr::Kind::Call) {
         std::size_t expectedArity = 0;
+        if (checkMapCall(expression)) {
+            for (const auto& argument : expression.arguments)
+                checkExpression(function, *argument, initialized);
+            return;
+        }
+        if (!functionsByName_.count(expression.text) && expression.text != "compiler.black_box")
+            for (const auto& argument : expression.arguments)
+                if (argument->type == ValueType::Map)
+                    diagnostics_.error(argument->pos, "K268", "A whole map cannot be used here.",
+                        "Use its keys and values, such as ages[\"bob\"]. Maps cannot be stored in "
+                        "lists or structs yet.");
         if (expression.text == "array") {
             if (expression.arguments.size() != 1 && expression.arguments.size() != 2)
                 diagnostics_.error(expression.pos, "K234",
@@ -1204,6 +1354,12 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             diagnostics_.error(expression.pos, "K246",
                 "file.copy expects a destination path string as its second argument.",
                 "Pass the destination as a string, for example \"backup.txt\".");
+        if ((expression.text == "os.run" || expression.text == "os.output") &&
+            !expression.arguments.empty() &&
+            expression.arguments.front()->type != ValueType::String)
+            diagnostics_.error(expression.pos, "K246", expression.text + " expects a command as text.",
+                "Write the command as in a terminal, for example " + expression.text +
+                    "(\"git status\").");
         if (expression.text == "sys.exec" && !expression.arguments.empty() &&
             expression.arguments.front()->type != ValueType::Unknown &&
             expression.arguments.front()->type != ValueType::String)
@@ -1483,6 +1639,10 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
     if (expression.kind == Expr::Kind::Index) {
         checkExpression(function, *expression.left, initialized);
         checkExpression(function, *expression.right, initialized);
+        if (expression.left->type == ValueType::Map) {
+            checkMapKey(*expression.left, *expression.right);
+            return;
+        }
         if (expression.left->type != ValueType::Unknown &&
             expression.left->type != ValueType::Array)
             diagnostics_.error(expression.pos, "K250",
@@ -1500,6 +1660,7 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         if (expression.text == "length") {
             if (expression.left->type != ValueType::Unknown &&
                 expression.left->type != ValueType::Array &&
+                expression.left->type != ValueType::Map &&
                 expression.left->type != ValueType::String)
                 diagnostics_.error(expression.pos, "K237",
                     ".length is only defined for arrays and strings.",
@@ -1553,6 +1714,7 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         } else if ((left == ValueType::String || right == ValueType::String) ||
             (left == ValueType::Struct || right == ValueType::Struct) ||
             (left == ValueType::Array || right == ValueType::Array) ||
+            (left == ValueType::Map || right == ValueType::Map) ||
             ((left == ValueType::Pointer || right == ValueType::Pointer) && !pointerArithmetic && !comparison)) {
             diagnostics_.error(expression.pos, "K219", "This operator is not defined for the operand types.",
                                "Use numeric values for arithmetic; strings, arrays, structs and raw addresses are not general numbers.");
@@ -1573,7 +1735,13 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                 if (statement->target) {
                     checkExpression(function, *statement->target, initialized);
                     checkExpression(function, *statement->expression, initialized);
+                    if (statement->expression->type == ValueType::Map)
+                        diagnostics_.error(statement->pos, "K268",
+                            "A map cannot be stored in a list, struct or other map yet.",
+                            "Keep the map in its own variable.");
                     if (statement->target->kind == Expr::Kind::Index) {
+                        if (statement->target->left->type == ValueType::Map)
+                            checkMapValue(*statement->target->left, *statement->expression);
                         if (statement->target->left &&
                             statement->target->left->type == ValueType::Array) {
                             const auto expected = statement->target->type;
@@ -1620,7 +1788,14 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                     differentElements(
                         function.slotElementTypes[static_cast<std::size_t>(slot->second)],
                         statement->expression->elementType);
-                if (!compatible(expected, actual) || otherElements)
+                const bool otherMap = expected == ValueType::Map && actual == ValueType::Map &&
+                    (differentElements(
+                         function.slotElementTypes[static_cast<std::size_t>(slot->second)],
+                         statement->expression->elementType) ||
+                     (!statement->expression->structName.empty() &&
+                      statement->expression->structName !=
+                          function.slotStructNames[static_cast<std::size_t>(slot->second)]));
+                if (!compatible(expected, actual) || otherElements || otherMap)
                     diagnostics_.error(statement->pos, "K217", "Variable '" + statement->name +
                         "' is assigned incompatible value types.",
                         "Use one consistent value type or convert the value explicitly.");
@@ -1647,7 +1822,12 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
             case Stmt::Kind::Return:
                 if (statement->expression) {
                     checkExpression(function, *statement->expression, initialized);
-                    if (!compatible(function.returnType, statement->expression->type))
+                    const Expr& value = *statement->expression;
+                    const bool otherMap = value.type == ValueType::Map &&
+                        (differentElements(function.returnElementType, value.elementType) ||
+                         (!value.structName.empty() &&
+                          value.structName != function.returnStructName));
+                    if (!compatible(function.returnType, value.type) || otherMap)
                         diagnostics_.error(statement->pos, "K220", "Return value does not match this function's inferred return type.",
                                            "Return a consistent value type from every return path.");
                 }

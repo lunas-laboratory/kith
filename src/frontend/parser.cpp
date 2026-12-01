@@ -835,6 +835,16 @@ ExprPtr Parser::parsePrimary() {
                 while (match(TokenKind::Comma));
             }
             consume(TokenKind::RightParen, "Expected ) after call arguments.");
+            const std::string method = expression->text.substr(
+                std::min(expression->text.size(), first.text.size()));
+            const bool mapMethod = method == ".has" || method == ".get" || method == ".remove" ||
+                method == ".keys" || method == ".values";
+            if (mapMethod && first.text != "string" && first.text != "file" &&
+                first.text != "env" && first.text != "map") {
+                expression->text = "map" + method;
+                expression->arguments.insert(expression->arguments.begin(),
+                                             makeName(first.text, first.pos));
+            }
         } else {
             expression->kind = Expr::Kind::Name;
             expression->text = std::move(name);
@@ -853,6 +863,8 @@ ExprPtr Parser::parsePrimary() {
             } while (match(TokenKind::Comma));
         }
         consume(TokenKind::RightBracket, "Expected ] to close the array literal.");
+    } else if (match(TokenKind::LeftBrace)) {
+        expression = parseMap();
     } else if (match(TokenKind::LeftParen)) {
         expression = parseExpression();
         consume(TokenKind::RightParen, "Expected ) after expression.");
@@ -888,6 +900,25 @@ ExprPtr Parser::parsePrimary() {
         }
         break;
     }
+    return expression;
+}
+
+ExprPtr Parser::parseMap() {
+    auto expression = std::make_unique<Expr>();
+    expression->kind = Expr::Kind::Call;
+    expression->text = "map.new";
+    expression->pos = tokens_[current_ - 1].pos;
+    skipNewlines();
+    while (!check(TokenKind::RightBrace) && !check(TokenKind::End)) {
+        expression->arguments.push_back(parseExpression());
+        consume(TokenKind::Colon, "Expected : between a map key and its value.");
+        skipNewlines();
+        expression->arguments.push_back(parseExpression());
+        skipNewlines();
+        if (!match(TokenKind::Comma)) break;
+        skipNewlines();
+    }
+    consume(TokenKind::RightBrace, "Expected } to close the map.");
     return expression;
 }
 

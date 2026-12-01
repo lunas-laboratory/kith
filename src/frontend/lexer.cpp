@@ -344,6 +344,7 @@ std::vector<Token> Lexer::scan() {
             case '[': tokens.push_back(make(TokenKind::LeftBracket, "[", pos)); break;
             case ']': tokens.push_back(make(TokenKind::RightBracket, "]", pos)); break;
             case ',': tokens.push_back(make(TokenKind::Comma, ",", pos)); break;
+            case ':': tokens.push_back(make(TokenKind::Colon, ":", pos)); break;
             case ';': tokens.push_back(make(TokenKind::Semicolon, ";", pos)); break;
             case '.': tokens.push_back(make(TokenKind::Dot, ".", pos)); break;
             case '+': tokens.push_back(operatorOrCompound(TokenKind::Plus, "+", pos)); break;

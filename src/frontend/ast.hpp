@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace kith {
-enum class ValueType { Unknown, Integer, Float, String, Pointer, Array, Struct };
+enum class ValueType { Unknown, Integer, Float, String, Pointer, Array, Struct, Map };
 
 struct Expr;
 struct Stmt;

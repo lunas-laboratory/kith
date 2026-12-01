@@ -1,0 +1,71 @@
+func count_words(text) {
+    counts = {}
+    for word in string.split(text, " ") {
+        counts[word] = counts.get(word, 0) + 1
+    }
+    return counts
+}
+
+func fill(target) {
+    target["x"] = "filled"
+}
+
+func birthday(name) {
+    ages[name] += 1
+}
+
+ages = {"ada": 36, "bob": 41}
+ages["cleo"] = 29
+birthday("bob")
+output.line("bob: {ages["bob"]} size: {ages.length}")
+output.line("has: {ages.has("ada")} {ages.has("zoe")} get: {ages.get("zoe", -1)}")
+
+for name in ages {
+    output.write("{name}={ages[name]} ")
+}
+output.line("")
+
+output.line("remove: {ages.remove("ada")} {ages.remove("ada")}")
+ages["ada"] = 1
+output.line("order: {string.join(ages.keys(), ",")}")
+
+counts = count_words("a b a c b a")
+output.line("words: {counts["a"]} {counts["b"]} {counts["c"]}")
+
+prices = {
+    "tea": 2,
+    "cake": 3.5,
+}
+prices["tea"] += 0.25
+output.line("prices: {prices["tea"]} {prices["cake"]} {prices.get("none", 1)}")
+
+notes = {}
+fill(notes)
+output.line("notes: {notes["x"]}")
+
+squares = {}
+for i = 0 to 5000 {
+    squares[i - 100] = i * i
+}
+for i = 0 to 2500 {
+    if i % 100 == 0 {
+        squares.remove(i)
+    }
+}
+sum = 0
+for key in squares together {
+    sum += squares[key] + key
+}
+values = squares.values()
+output.line("many: {squares.length} {sum} {values[0]} {squares.has(200)} {squares[201]}")
+
+built = "ad"
+joined = string.concat(built, "a")
+output.line("built key: {ages[joined]}")
+missing = sys.exec("cmd_that_does_not_exist_kith")
+output.line("exit: {missing != 0}")
+output.line("run: {os.run("exit 7")}")
+code = os.run("echo first && echo second")
+output.line("code: {code}")
+text = os.output("echo captured")
+output.line("output: [{string.trim(text)}] empty: [{os.output("exit 3")}]")

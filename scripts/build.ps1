@@ -17,12 +17,16 @@ $Sources = @(
     "src\semantic\constants.cpp",
     "src\semantic\globals.cpp",
     "src\semantic\effects.cpp",
+    "src\semantic\linux_memory.cpp",
+    "src\semantic\maps.cpp",
     "src\semantic\together_plan.cpp",
     "src\semantic\together_lower.cpp",
     "src\optimizer\optimizer.cpp",
     "src\backend\masm_emitter.cpp",
     "src\backend\masm_workers.cpp",
+    "src\backend\masm_commands.cpp",
     "src\backend\llvm_emitter.cpp",
+    "src\backend\llvm_commands.cpp",
     "src\backend\llvm_workers.cpp"
 )
 $SourceArgs = ($Sources | ForEach-Object { '"' + (Join-Path $Root $_) + '"' }) -join " "

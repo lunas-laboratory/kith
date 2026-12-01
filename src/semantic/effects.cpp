@@ -5,7 +5,8 @@
 namespace kith {
 namespace {
 bool isReference(const Expr& expression) {
-    return expression.type == ValueType::Array || expression.type == ValueType::Struct;
+    return expression.type == ValueType::Array || expression.type == ValueType::Struct ||
+        expression.type == ValueType::Map;
 }
 
 bool isArrayAccess(const Expr& call, const char* name) {
@@ -19,7 +20,8 @@ bool isArrayGrowth(const Expr& call) {
 
 bool changesFirstArgument(const Expr& call) {
     return !call.arguments.empty() &&
-        (isArrayGrowth(call) || call.text == "array.pop" || isArrayAccess(call, "write"));
+        (isArrayGrowth(call) || call.text == "array.pop" || call.text == "map.remove" ||
+         isArrayAccess(call, "write"));
 }
 
 bool isRemoteMemoryAccess(BuiltinOp op) {

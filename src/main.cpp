@@ -3,6 +3,8 @@
 #include "frontend/parser.hpp"
 #include "semantic/analyzer.hpp"
 #include "semantic/constants.hpp"
+#include "semantic/linux_memory.hpp"
+#include "semantic/maps.hpp"
 #include "semantic/together.hpp"
 #include "optimizer/optimizer.hpp"
 #include "backend/masm_emitter.hpp"
@@ -640,9 +642,11 @@ int main(int argc, char** argv) {
     std::vector<std::string> loadedFiles;
     kith::Program program = kith::loadProgram(sourcePath, diagnostics, sources, loadedFiles);
     kith::resolveConstants(program, diagnostics);
+    const std::size_t checkedFunctions = program.functions.size();
+    kith::addLinuxMemory(program, diagnostics);
+    kith::addMapRuntime(program, diagnostics);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
-    const std::size_t checkedFunctions = program.functions.size();
     if (!diagnostics.hasErrors()) kith::lowerTogetherLoops(program, diagnostics);
     if (diagnostics.hasErrors()) {
         printDiagnostics(diagnostics, sources, absoluteSource);
@@ -660,6 +664,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    kith::lowerLinuxMemory(program);
+    kith::lowerMaps(program);
     kith::Optimizer optimizer;
     optimizer.optimize(program);
 
