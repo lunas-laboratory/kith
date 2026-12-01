@@ -27,6 +27,9 @@ private:
     void setSlotElementType(Function& function, int slot, ValueType elementType);
     void setSlotStructName(Function& function, int slot, const std::string& structName);
     void setReturnType(Function& function, ValueType type);
+    void setReturnValue(Function& function, Expr& value);
+    void setSlotDetails(Function& function, int slot, const Expr& value);
+    void checkArgumentDetails(const Function& target, const Expr& call);
     void setStructFieldType(StructDef& definition, std::size_t field, ValueType type);
     bool isArrayOperation(const Expr& expression) const;
     bool isStructConstructor(const std::string& name) const;

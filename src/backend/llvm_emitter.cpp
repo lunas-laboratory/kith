@@ -81,6 +81,14 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "declare i32 @lstrlenA(ptr)\n"
         << "declare i32 @lstrcmpA(ptr, ptr)\n"
         << "declare void @Sleep(i32)\n"
+        << "declare void @AcquireSRWLockExclusive(ptr)\n"
+        << "declare void @ReleaseSRWLockExclusive(ptr)\n"
+        << "declare i32 @SleepConditionVariableSRW(ptr, ptr, i32, i32)\n"
+        << "declare void @WakeConditionVariable(ptr)\n"
+        << "declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr)\n"
+        << "declare i32 @TlsAlloc()\n"
+        << "declare ptr @TlsGetValue(i32)\n"
+        << "declare i32 @TlsSetValue(i32, ptr)\n"
         << "declare i32 @QueryPerformanceCounter(ptr)\n"
         << "declare i64 @GetTickCount64()\n"
         << "declare void @GetSystemInfo(ptr)\n"
@@ -142,7 +150,7 @@ std::string LlvmEmitter::emit(const Program& program) {
             << "declare i32 @FindNextFileA(ptr, ptr)\n"
             << "declare i32 @FindClose(ptr)\n";
     out
-        << "@kith_net_table = internal global [64 x i64] zeroinitializer, align 8\n"
+        << "@kith_net_table = internal global [1024 x i64] zeroinitializer, align 8\n"
         << "@kith_find_data = internal global [320 x i8] zeroinitializer, align 1\n"
         << "\n"
         << "@kith_qpc_frequency = internal global i64 0, align 8\n"
@@ -377,6 +385,15 @@ std::string LlvmEmitter::emit(const Program& program) {
     if (portableTarget())
         out << posixRuntime() << "\n";
     out << runtimeFunctions() << "\n";
+    out << workerRuntime() << "\n";
+    if (portableTarget())
+        out << posixWorkerRuntime() << "\n";
+    else
+        out << "define internal i32 @kith_release_thread(ptr %thread) {\n"
+            << "entry:\n"
+            << "  %closed = call i32 @CloseHandle(ptr %thread)\n"
+            << "  ret i32 %closed\n"
+            << "}\n\n";
     out << byteConstant("@kith_timer_ms_suffix", std::string(" ms") + lineEnding())
         << byteConstant("@kith_timer_s_suffix", std::string(" s") + lineEnding())
         << byteConstant("@kith_timer_ns_suffix", std::string(" ns") + lineEnding())
@@ -1176,7 +1193,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
         }
         case Expr::Kind::Call: {
             const auto& name = expression.text;
-            if (expression.type == ValueType::Struct || structsByName_.count(name)) {
+            if (structsByName_.count(name)) {
                 const auto found = structsByName_.find(name);
                 const int count = found == structsByName_.end()
                     ? static_cast<int>(expression.arguments.size())
@@ -1448,8 +1465,10 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 Value text = castValue(emitExpression(*expression.arguments[1]), ValueType::String);
                 const std::string result = newValue();
                 const char* helper = name == "file.write" ? "kith_file_write" : "kith_file_append";
-                body_ << "  " << result << " = call i64 @" << helper << "(ptr " << path.operand
-                      << ", ptr " << text.operand << ")\n";
+                body_ << "  call void @kith_shared_enter()\n"
+                      << "  " << result << " = call i64 @" << helper << "(ptr " << path.operand
+                      << ", ptr " << text.operand << ")\n"
+                      << "  call void @kith_shared_leave()\n";
                 return {result, ValueType::Integer};
             }
             if (name == "file.exists") {
@@ -1591,8 +1610,10 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             if (name == "file.list") {
                 Value path = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
                 const std::string result = newValue();
-                body_ << "  " << result << " = call ptr @kith_file_list(ptr " << path.operand
-                      << ")\n";
+                body_ << "  call void @kith_shared_enter()\n"
+                      << "  " << result << " = call ptr @kith_file_list(ptr " << path.operand
+                      << ")\n"
+                      << "  call void @kith_shared_leave()\n";
                 return {result, ValueType::Array};
             }
             if (name == "file.size") {
@@ -1792,6 +1813,14 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 body_ << "  " << result << " = call i64 @kith_string_has(ptr " << text.operand
                       << ", ptr " << needle.operand << ")\n";
                 return {result, ValueType::Integer};
+            }
+            if (name == "_kith.together") {
+                Value frame = castValue(emitExpression(*expression.arguments[1]), ValueType::Struct);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_together(ptr "
+                      << functionSymbol(expression.arguments[0]->text) << ", ptr "
+                      << frame.operand << ")\n";
+                return {result, ValueType::Array};
             }
             if (name == "int") {
                 Value arg = emitExpression(*expression.arguments.front());
@@ -3544,6 +3573,18 @@ exit:
 
 define internal void @kith_out_flush() {
 entry:
+  %context = call ptr @kith_worker_context()
+  %outside = icmp eq ptr %context, null
+  br i1 %outside, label %flush, label %done
+flush:
+  call void @kith_out_flush_now()
+  br label %done
+done:
+  ret void
+}
+
+define internal void @kith_out_flush_now() {
+entry:
   %used = load i64, ptr @kith_out_used, align 8
   %empty = icmp eq i64 %used, 0
   br i1 %empty, label %done, label %write
@@ -3577,12 +3618,25 @@ define internal void @kith_print(ptr %text) {
 entry:
   %length.narrow = call i32 @lstrlenA(ptr %text)
   %length = zext i32 %length.narrow to i64
+  %context = call ptr @kith_worker_context()
+  %outside = icmp eq ptr %context, null
+  br i1 %outside, label %direct, label %hold
+direct:
+  call void @kith_out_put(ptr %text, i64 %length)
+  ret void
+hold:
+  call void @kith_hold_output(ptr %context, i64 0, ptr %text, i64 %length)
+  ret void
+}
+
+define internal void @kith_out_put(ptr %text, i64 %length) {
+entry:
   %used = load i64, ptr @kith_out_used, align 8
   %room = sub i64 65536, %used
   %fits = icmp ule i64 %length, %room
   br i1 %fits, label %append, label %overflow
 overflow:
-  call void @kith_out_flush()
+  call void @kith_out_flush_now()
   %small = icmp ule i64 %length, 65536
   br i1 %small, label %append, label %direct
 direct:
@@ -3607,7 +3661,7 @@ check.mode:
   %interactive = icmp ne i32 %line, 0
   br i1 %interactive, label %flush, label %finish
 flush:
-  call void @kith_out_flush()
+  call void @kith_out_flush_now()
   br label %finish
 finish:
   ret void
@@ -3662,12 +3716,27 @@ done:
 
 define internal void @kith_print_err(ptr %text) {
 entry:
+  %length.narrow = call i32 @lstrlenA(ptr %text)
+  %length = zext i32 %length.narrow to i64
+  %context = call ptr @kith_worker_context()
+  %outside = icmp eq ptr %context, null
+  br i1 %outside, label %direct, label %hold
+direct:
+  call void @kith_err_put(ptr %text, i64 %length)
+  ret void
+hold:
+  call void @kith_hold_output(ptr %context, i64 1, ptr %text, i64 %length)
+  ret void
+}
+
+define internal void @kith_err_put(ptr %text, i64 %length) {
+entry:
   %written = alloca i32, align 4
-  call void @kith_out_flush()
+  call void @kith_out_flush_now()
   %handle = call ptr @GetStdHandle(i32 -12)
-  %length = call i32 @lstrlenA(ptr %text)
+  %narrow = trunc i64 %length to i32
   store i32 0, ptr %written, align 4
-  %ignored = call i32 @WriteFile(ptr %handle, ptr %text, i32 %length, ptr %written, ptr null)
+  %ignored = call i32 @WriteFile(ptr %handle, ptr %text, i32 %narrow, ptr %written, ptr null)
   ret void
 }
 
@@ -5656,12 +5725,12 @@ fail:
 define internal ptr @kith_net_handle(i64 %index) {
 entry:
   %bad.lo = icmp eq i64 %index, 0
-  %bad.hi = icmp ugt i64 %index, 64
+  %bad.hi = icmp ugt i64 %index, 1024
   %bad = or i1 %bad.lo, %bad.hi
   br i1 %bad, label %zero, label %load
 load:
   %slot = sub i64 %index, 1
-  %addr = getelementptr inbounds [64 x i64], ptr @kith_net_table, i64 0, i64 %slot
+  %addr = getelementptr inbounds [1024 x i64], ptr @kith_net_table, i64 0, i64 %slot
   %raw = load i64, ptr %addr, align 8
   %sock = inttoptr i64 %raw to ptr
   %gone = icmp eq ptr %sock, null
@@ -5677,14 +5746,18 @@ entry:
   %bad = icmp eq ptr %sock, null
   br i1 %bad, label %zero, label %scan
 scan:
+  call void @kith_shared_enter()
   br label %loop
 loop:
   %i = phi i64 [ 1, %scan ], [ %i.next, %next ]
-  %over = icmp ugt i64 %i, 64
-  br i1 %over, label %zero, label %check
+  %over = icmp ugt i64 %i, 1024
+  br i1 %over, label %full, label %check
+full:
+  call void @kith_shared_leave()
+  br label %zero
 check:
   %slot = sub i64 %i, 1
-  %addr = getelementptr inbounds [64 x i64], ptr @kith_net_table, i64 0, i64 %slot
+  %addr = getelementptr inbounds [1024 x i64], ptr @kith_net_table, i64 0, i64 %slot
   %raw = load i64, ptr %addr, align 8
   %free = icmp eq i64 %raw, 0
   br i1 %free, label %take, label %next
@@ -5694,6 +5767,7 @@ next:
 take:
   %bits = ptrtoint ptr %sock to i64
   store i64 %bits, ptr %addr, align 8
+  call void @kith_shared_leave()
   ret i64 %i
 zero:
   ret i64 0
@@ -5843,7 +5917,7 @@ entry:
   br i1 %missing, label %zero, label %clear
 clear:
   %slot = sub i64 %index, 1
-  %addr = getelementptr inbounds [64 x i64], ptr @kith_net_table, i64 0, i64 %slot
+  %addr = getelementptr inbounds [1024 x i64], ptr @kith_net_table, i64 0, i64 %slot
   store i64 0, ptr %addr, align 8
   %ok = call i32 @closesocket(ptr %sock)
   %good = icmp eq i32 %ok, 0
@@ -7347,6 +7421,12 @@ entry:
   %page32 = trunc i64 %page to i32
   call void @kith_memset(ptr %out, i64 48)
   store i32 %page32, ptr %out, align 4
+  %online = call i64 @sysconf(i32 84)
+  %known = icmp sgt i64 %online, 0
+  %count = select i1 %known, i64 %online, i64 1
+  %count32 = trunc i64 %count to i32
+  %count.slot = getelementptr inbounds i8, ptr %out, i64 32
+  store i32 %count32, ptr %count.slot, align 4
   ret void
 }
 
@@ -7527,29 +7607,15 @@ done:
 
 define internal ptr @kith_shim_dirname(ptr %pattern) {
 entry:
-  %length64 = call i64 @strlen(ptr %pattern)
-  %buffer = call ptr @malloc(i64 4096)
-  %ignored = call ptr @lstrcpyA(ptr %buffer, ptr %pattern)
-  br label %scan
-scan:
-  %i = phi i64 [ %length64, %entry ], [ %prev, %step ]
-  %at.zero = icmp eq i64 %i, 0
-  br i1 %at.zero, label %empty, label %inspect
-inspect:
-  %slot = getelementptr inbounds i8, ptr %buffer, i64 %i
-  %ch = load i8, ptr %slot, align 1
-  %is.slash = icmp eq i8 %ch, 47
-  br i1 %is.slash, label %cut, label %step
-step:
-  %prev = sub i64 %i, 1
-  br label %scan
-cut:
-  store i8 0, ptr %slot, align 1
-  ret ptr %buffer
-empty:
-  store i8 46, ptr %buffer, align 1
-  %tail = getelementptr inbounds i8, ptr %buffer, i64 1
-  store i8 0, ptr %tail, align 1
+  %length = call i64 @strlen(ptr %pattern)
+  %bytes = add i64 %length, 2
+  %buffer = call ptr @malloc(i64 %bytes)
+  %copied = call ptr @lstrcpyA(ptr %buffer, ptr %pattern)
+  %separator = sub i64 %length, 2
+  %root = icmp eq i64 %separator, 0
+  %cut = select i1 %root, i64 1, i64 %separator
+  %end = getelementptr inbounds i8, ptr %buffer, i64 %cut
+  store i8 0, ptr %end, align 1
   ret ptr %buffer
 }
 
@@ -7792,14 +7858,15 @@ span:
   %wrapped = icmp eq i64 %range, 0
   br i1 %wrapped, label %low, label %gen
 gen:
-  %s0 = load i64, ptr @kith_rand_seed, align 8
+  %state = call ptr @kith_rand_state()
+  %s0 = load i64, ptr %state, align 8
   %s1 = lshr i64 %s0, 12
   %s2 = xor i64 %s0, %s1
   %s3 = shl i64 %s2, 25
   %s4 = xor i64 %s2, %s3
   %s5 = lshr i64 %s4, 27
   %s6 = xor i64 %s4, %s5
-  store i64 %s6, ptr @kith_rand_seed, align 8
+  store i64 %s6, ptr %state, align 8
   %mixed = mul i64 %s6, 2685821657736338717
   %slot = urem i64 %mixed, %range
   %result = add i64 %slot, %min
@@ -7810,14 +7877,15 @@ low:
 
 define internal double @kith_rand_float() {
 entry:
-  %s0 = load i64, ptr @kith_rand_seed, align 8
+  %state = call ptr @kith_rand_state()
+  %s0 = load i64, ptr %state, align 8
   %s1 = lshr i64 %s0, 12
   %s2 = xor i64 %s0, %s1
   %s3 = shl i64 %s2, 25
   %s4 = xor i64 %s2, %s3
   %s5 = lshr i64 %s4, 27
   %s6 = xor i64 %s4, %s5
-  store i64 %s6, ptr @kith_rand_seed, align 8
+  store i64 %s6, ptr %state, align 8
   %top = lshr i64 %s6, 11
   %as.float = uitofp i64 %top to double
   %unit = load double, ptr @kith_rand_unit, align 8

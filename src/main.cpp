@@ -3,6 +3,7 @@
 #include "frontend/parser.hpp"
 #include "semantic/analyzer.hpp"
 #include "semantic/constants.hpp"
+#include "semantic/together.hpp"
 #include "optimizer/optimizer.hpp"
 #include "backend/masm_emitter.hpp"
 #include "backend/llvm_emitter.hpp"
@@ -309,7 +310,7 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
     if (!spawnTool("clang", {"-Wno-override-module", "-x", "ir", optimizationFlag, "-c",
                              compileIr.string(), "-o", object.string()}))
         return false;
-    if (!spawnTool("clang", {"-o", output.string(), object.string(), "-lm"})) return false;
+    if (!spawnTool("clang", {"-o", output.string(), object.string(), "-lm", "-pthread"})) return false;
     return fs::exists(output);
 #else
     const fs::path vsRoot = vcvars.parent_path().parent_path()
@@ -641,6 +642,8 @@ int main(int argc, char** argv) {
     kith::resolveConstants(program, diagnostics);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
+    const std::size_t checkedFunctions = program.functions.size();
+    if (!diagnostics.hasErrors()) kith::lowerTogetherLoops(program, diagnostics);
     if (diagnostics.hasErrors()) {
         printDiagnostics(diagnostics, sources, absoluteSource);
         std::cerr << "[KITH] compilation stopped: " << diagnostics.all().size()
@@ -649,7 +652,7 @@ int main(int argc, char** argv) {
     }
     if (checkOnly) {
         std::cout << "[KITH] OK  " << absoluteSource << "\n"
-                  << "       " << program.functions.size() << " function(s) checked"
+                  << "       " << checkedFunctions << " function(s) checked"
                   << (loadedFiles.size() > 1
                           ? (" across " + std::to_string(loadedFiles.size()) + " files")
                           : "")

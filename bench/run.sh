@@ -37,7 +37,7 @@ for name in "${names[@]}"; do
     reference="$("$out/$name.kith" | md5sum)"
     printf "%-10s %8sms" "$name" "$(best_ms "$out/$name.kith")"
     for cc in "${compilers[@]}"; do
-        "$cc" -O2 "$bench/$name.c" -o "$out/$name.$cc"
+        "$cc" -O2 -pthread "$bench/$name.c" -o "$out/$name.$cc"
         if [ "$("$out/$name.$cc" | md5sum)" != "$reference" ]; then
             printf " %10s" "MISMATCH"
             continue

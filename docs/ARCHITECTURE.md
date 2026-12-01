@@ -7,9 +7,10 @@
 3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop.
 4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, from any file) and substitute the literal at each use (`semantic/constants.cpp`).
 5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program.
-6. **Optimize** — apply local constant folding before code generation.
-7. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-8. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
+6. **Lower together loops** — `semantic/effects.cpp` summarizes every function (globals read and written, containers changed, what its result may refer to, blocking built-ins) to a fixed point over the call graph. `semantic/together_plan.cpp` uses that to prove a loop safe or report why not, and `semantic/together_lower.cpp` moves the loop body into a task function. The parser only sets a flag on an ordinary `for`, so every earlier check treats it as a normal loop.
+7. **Optimize** — apply local constant folding before code generation.
+8. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
+9. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
@@ -49,9 +50,36 @@ On POSIX the entry point is a normal `main(argc, argv)`, so `sys.args` sees
 the exact argument vector; Windows splits `GetCommandLineA` like the C
 runtime does.
 
-Practical constraints worth remembering:
+### Workers
+
+A lowered `together` loop stores its bounds and captured values in a frame
+and calls `kith_together(task, frame)`, the only operation each backend adds
+for it (`llvm_workers.cpp`, `masm_workers.cpp`). The result is a list with
+one record of partial results per chunk. Ordinary generated code combines
+the records in chunk order, which keeps lists ordered and ties stable.
+
+- The chunk count depends only on the number of rounds and the kind of
+  loop (at most 256 chunks, or 4096 for waiting loops), never on the
+  number of cores. Decimal sums and random numbers rely on that.
+- Every chunk gets its own random seed, derived from the program's seed and
+  the chunk number, on the parallel and the one-at-a-time path.
+- Workers claim chunks from an atomic counter. The calling thread works too
+  and only waits for workers that joined. The pool is kept between loops.
+- With 256 chunks, the first one is timed on the calling thread; the rest
+  is shared only if it would take longer than about 40 microseconds.
+- All job state is written while holding `kith_pool_lock`, because an idle
+  worker may wake at any time and read it.
+- A worker's output is held per chunk and printed in chunk order.
+  `kith_print`, `kith_print_err`, `kith_out_flush` and the random functions
+  ask `kith_worker_context` whether they run on a worker. Runtime code that
+  writes output or keeps shared state must do the same, or take
+  `kith_shared_lock`.
+
+### Practical constraints
 - In LLVM IR helpers, every `alloca` must sit in the `entry` block: allocas in later blocks lower to dynamic stack allocation, which needs `__chkstk` — a symbol the freestanding Windows link line does not provide, so the build fails at link time.
 - A `getelementptr` used as an operand must be its own instruction, not nested inside a `load`.
+- MSVC limits one string literal to about 16 KB; split longer runtime text with `)LLVM" R"LLVM(`.
+- Every MASM routine must keep the stack 16-byte aligned at each `call`: 8 bytes for the return address, 8 per `push`, plus the `sub rsp` amount must be a multiple of 16. Windows often tolerates a mistake until a system function uses aligned SSE instructions.
 - In MASM, never pass an out-pointer into the callee's 32-byte shadow area (`[rsp]`–`[rsp+18h]` after the reserving `sub`): the callee owns that space and may clobber it. Route out-params through frame temps (`[rbp-x]`) or `[rsp+20h]` and above.
 - Inline x87 assembly must carry the `inteldialect` keyword (clang parses inline asm as AT&T otherwise).
 - The Windows prelude defines its own `memset`/`memcpy` (`nobuiltin`, plain loops) so optimizer-synthesized memory calls resolve locally instead of dragging in CRT objects that need more CRT symbols.

@@ -49,6 +49,8 @@ private:
     std::string llvmType(ValueType type) const;
     Value castValue(Value value, ValueType target);
     std::string runtimeFunctions() const;
+    std::string workerRuntime() const;
+    std::string posixWorkerRuntime() const;
     std::string posixRuntime() const;
     std::string mathRuntime() const;
     std::string processRuntime() const;

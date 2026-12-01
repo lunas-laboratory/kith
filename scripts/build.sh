@@ -24,9 +24,14 @@ sources=(
     src/semantic/analyzer.cpp
     src/semantic/constants.cpp
     src/semantic/globals.cpp
+    src/semantic/effects.cpp
+    src/semantic/together_plan.cpp
+    src/semantic/together_lower.cpp
     src/optimizer/optimizer.cpp
     src/backend/masm_emitter.cpp
+    src/backend/masm_workers.cpp
     src/backend/llvm_emitter.cpp
+    src/backend/llvm_workers.cpp
 )
 
 "$cxx" -std=c++20 -O2 -w "${sources[@]}" -o kith

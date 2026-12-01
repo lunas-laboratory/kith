@@ -258,6 +258,114 @@ evaluated once, arms never fall through, and the optional `else` arm must
 come last (K122). `break` and `continue` inside an arm still refer to the
 enclosing loop.
 
+## together loops
+
+Add `together` to a loop and its rounds run at the same time, on every CPU
+core:
+
+~~~kith
+total = 0
+for n in numbers together {
+    total += n * n
+}
+output.line(total)
+~~~
+
+There are no threads, locks or channels to manage. The rule is simple:
+**delete the word `together` and the program gives the same answer**, only
+slower. A loop for which the compiler cannot show that does not compile.
+The exceptions are listed under "What may differ" below.
+
+It works on every loop whose number of rounds is known when it starts:
+
+~~~kith
+for item in list together { ... }
+for i = 0 to n together { ... }
+repeat n together { ... }
+~~~
+
+`while` and C-style `for` loops cannot run together (K125).
+
+### What a round may do
+
+Every variable a round sets before reading it belongs to that round alone.
+Anything from outside the loop can be read freely. Results come out of the
+loop in these forms:
+
+| Form | Result |
+|------|--------|
+| `total += x`, `-=`, `*=`, `&=`, `\|=`, `^=` | combined over all rounds |
+| `low = math.min(low, x)`, `high = math.max(high, x)` | smallest or largest value |
+| `if score > best { best = score  winner = name }` | best value and what belongs to it; ties pick the same round as a normal loop |
+| `list = array.push(list, x)`, `array.concat`, `string.concat` | collected **in loop order** |
+| `last = x` | value of the last round that sets it |
+| `list[i] = x` | each round fills its own slot |
+| `grid[y * width + x] = v` inside `for x = 0 to width` | each round fills its own row |
+
+`list[i + 2]`, `list[start + i]` and `pixels[i * 3 + 1]` are slots too, as
+long as the loop uses one such pattern for that list.
+
+Output keeps its order as well. Text printed by a round appears in loop
+order, never mixed with text from another round.
+
+### What is rejected
+
+The checks follow every function the loop calls, however deep.
+
+| Code | Problem |
+|------|---------|
+| K260 | a round needs a value from an earlier round, or reads a result that is still being combined |
+| K261 | `break` or `return`; use `continue` to skip a round |
+| K262 | rounds would change the same list or struct |
+| K263 | a called function changes a top-level variable, or reads one the loop is changing |
+| K264 | `input.line`, `time.start`, `time.stop`, `sys.exit`, `env.set`, `net.listen`, drawing, and opening, closing or searching for processes |
+| K265 | the start or end is not a whole number |
+| K266 | the loop changes its own counter |
+
+If two lists in a loop turn out to be the same list when it starts, the loop
+runs one round at a time, so the result is still right.
+
+### Workers
+
+Kith picks the number of workers:
+
+- loops that compute use one worker per CPU core;
+- loops that wait, because they or a function they call use `sleep` or the
+  network (other than `net.listen` and `net.close`), use up to 256 workers.
+
+~~~kith
+up = 0
+for site in sites together {
+    c = net.connect(site, 80)
+    if c == 0 {
+        output.line("{site}: DOWN")
+    } else {
+        up += 1
+        net.close(c)
+    }
+}
+~~~
+
+Work is handed out in small pieces, so one slow round does not hold up the
+rest. Loops that are too small to gain anything run without extra workers.
+A `together` loop inside another one uses the worker it is already on.
+
+### What may differ
+
+- **Decimal sums** can differ from a normal loop in the last digits, because
+  the numbers are added in a different order. The result does not depend on
+  timing or on the number of cores.
+- **Random numbers** differ from a normal loop, but are the same on every
+  run and do not depend on the number of cores.
+- **Files, network, processes, environment and time:** rounds use them in
+  any order. Each `file.append` call is written as a whole.
+- **A limit that calls a function** (`for i = 0 to count() together`) is
+  worked out once, before the loop.
+- **Raw memory** (`memory.*` and process memory) is not checked, as
+  everywhere in Kith.
+- If the program crashes inside the loop, output that was still waiting for
+  its turn is lost.
+
 ## Expressions
 
 Available operations, from loosest to tightest binding:

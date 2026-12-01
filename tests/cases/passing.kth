@@ -1,0 +1,47 @@
+struct Point {
+    x
+    y
+}
+
+func first(list) {
+    return list[0]
+}
+
+func sum(list) {
+    total = 0.0
+    for value in list {
+        total += value
+    }
+    return total
+}
+
+func make(x) {
+    return Point(x, x * 10)
+}
+
+func grow(point) {
+    point.x *= 2
+    return point
+}
+
+func labels(count) {
+    result = []
+    for i = 0 to count {
+        result = array.push(result, "n{i}")
+    }
+    return result
+}
+
+names = []
+names = array.push(names, "ada")
+names = array.push(names, "linus")
+prices = []
+prices = array.push(prices, 1.5)
+prices = array.push(prices, 2)
+
+point = grow(make(21))
+
+output.line("first: {first(names)} {names[1]}")
+output.line("sum: {sum(prices)}")
+output.line("point: {point.x} {point.y}")
+output.line("labels: {string.join(labels(3), "-")}")

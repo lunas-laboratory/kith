@@ -1,0 +1,17 @@
+func is_prime(n) {
+    if n < 2 {
+        return 0
+    }
+    for d = 2; d * d <= n; d += 1 {
+        if n % d == 0 {
+            return 0
+        }
+    }
+    return 1
+}
+
+primes = 0
+for n = 0 to 6_000_000 together {
+    primes += is_prime(n)
+}
+output.line("primes: {primes}")

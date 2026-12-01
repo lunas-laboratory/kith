@@ -77,6 +77,7 @@ struct Stmt {
     SourcePos pos;
     std::string name;
     bool isFixed = false;
+    bool together = false;
     ExprPtr target;
     ExprPtr expression;
     StmtPtr initializer;
@@ -103,6 +104,8 @@ struct Function {
     std::vector<std::string> parameters;
     std::vector<ValueType> parameterTypes;
     ValueType returnType = ValueType::Unknown;
+    ValueType returnElementType = ValueType::Unknown;
+    std::string returnStructName;
     std::vector<StmtPtr> body;
     std::unordered_map<std::string, int> slots;
     std::vector<std::string> slotNames;

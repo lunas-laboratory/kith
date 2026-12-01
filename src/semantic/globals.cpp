@@ -1,12 +1,9 @@
 #include "analyzer.hpp"
+#include "../frontend/ast_walk.hpp"
 #include <algorithm>
 
 namespace kith {
 namespace {
-bool isSyntheticName(const std::string& name) {
-    return name.rfind("_kith_", 0) == 0;
-}
-
 void collectAssigned(const std::vector<StmtPtr>& statements, std::unordered_set<std::string>& names,
                      std::unordered_set<std::string>* fixedNames) {
     for (const auto& statement : statements) {
