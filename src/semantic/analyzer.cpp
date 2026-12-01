@@ -139,9 +139,14 @@ ValueType Analyzer::mergeTypes(ValueType left, ValueType right) const {
     return ValueType::Unknown;
 }
 
+ValueType Analyzer::refineType(ValueType known, ValueType found) const {
+    const ValueType merged = mergeTypes(known, found);
+    return merged == ValueType::Unknown ? known : merged;
+}
+
 void Analyzer::setSlotType(Function& function, int slot, ValueType type) {
     if (slot < 0 || static_cast<std::size_t>(slot) >= function.slotTypes.size()) return;
-    const auto merged = mergeTypes(function.slotTypes[static_cast<std::size_t>(slot)], type);
+    const auto merged = refineType(function.slotTypes[static_cast<std::size_t>(slot)], type);
     if (merged != function.slotTypes[static_cast<std::size_t>(slot)]) {
         function.slotTypes[static_cast<std::size_t>(slot)] = merged;
         typesChanged_ = true;
@@ -176,7 +181,7 @@ void Analyzer::setSlotStructName(Function& function, int slot, const std::string
 
 void Analyzer::setStructFieldType(StructDef& definition, std::size_t field, ValueType type) {
     if (field >= definition.fieldTypes.size()) return;
-    const auto merged = mergeTypes(definition.fieldTypes[field], type);
+    const auto merged = refineType(definition.fieldTypes[field], type);
     if (merged != definition.fieldTypes[field]) {
         definition.fieldTypes[field] = merged;
         typesChanged_ = true;
@@ -213,7 +218,7 @@ int Analyzer::findFieldIndex(const StructDef& definition, const std::string& fie
 
 void Analyzer::setReturnType(Function& function, ValueType type) {
     if (function.name == "main") return;
-    const auto merged = mergeTypes(function.returnType, type);
+    const auto merged = refineType(function.returnType, type);
     if (merged != function.returnType) {
         function.returnType = merged;
         typesChanged_ = true;
@@ -750,7 +755,7 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             }
             Function& target = *found->second;
             for (std::size_t i = 0; i < arguments.size() && i < target.parameterTypes.size(); ++i) {
-                const auto merged = mergeTypes(target.parameterTypes[i], arguments[i]);
+                const auto merged = refineType(target.parameterTypes[i], arguments[i]);
                 if (merged != target.parameterTypes[i]) {
                     target.parameterTypes[i] = merged;
                     typesChanged_ = true;
@@ -903,7 +908,7 @@ void Analyzer::inferTypes(Program& program) {
             for (std::size_t i = 0; i < function.parameters.size(); ++i) {
                 const auto slot = function.slots.find(function.parameters[i]);
                 if (slot == function.slots.end()) continue;
-                auto type = mergeTypes(function.parameterTypes[i],
+                auto type = refineType(function.parameterTypes[i],
                     function.slotTypes[static_cast<std::size_t>(slot->second)]);
                 if (type != function.parameterTypes[i]) {
                     function.parameterTypes[i] = type;
@@ -1054,6 +1059,14 @@ void Analyzer::checkArgumentDetails(const Function& target, const Expr& call) {
             argument.structName != target.slotStructNames[slot];
         const bool otherList = argument.type == ValueType::Array &&
             differentElements(target.slotElementTypes[slot], argument.elementType);
+        if (!compatible(target.slotTypes[slot], argument.type)) {
+            diagnostics_.error(argument.pos, "K267",
+                "'" + target.name + "' cannot take this kind of value for '" +
+                    target.parameters[i] + "'.",
+                "Pass the same kind of value in every call, or convert it first, for example "
+                "with string.from_int.");
+            continue;
+        }
         const bool otherMap = argument.type == ValueType::Map &&
             (differentElements(target.slotElementTypes[slot], argument.elementType) ||
              (!argument.structName.empty() && argument.structName != target.slotStructNames[slot]));

@@ -1,0 +1,22 @@
+#use process
+#use draw
+
+tint = color(0x00FF00)
+other = draw.color(1, 2, 3, 128)
+output.line("{tint} {other} {color(255, 0, 0)}")
+if sys.args_count() > 5 {
+    opened = sys.open("report.html")
+    me = open_id(process.current_id())
+    draw.target("title")
+    draw.attach(me)
+    draw.begin()
+    draw.circle(1, 2, 3, tint)
+    draw.line(1, 2, 3, 4, tint)
+    draw.box(1, 2, 3, 4, tint)
+    draw.load_matrix(me, 0)
+    if draw.project(1.0, 2.0, 3.0) {
+        output.line("{proj.x()} {proj.y()}")
+    }
+    draw.present()
+    output.line("{draw.width()} {draw.height()} {opened}")
+}

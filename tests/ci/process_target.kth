@@ -1,0 +1,12 @@
+cell = memory.allocate(64)
+memory.clear(cell, 64)
+memory.write(cell, 0x1122334455667788)
+memory.write(cell + 8, 4242)
+output.line("{process.current_id()} {int(cell)}")
+waited = 0
+while memory.read(cell + 8) != 99 && waited < 1500 {
+    sleep(0.01)
+    waited += 1
+}
+output.line("saw {memory.read(cell + 8)} {memory.read8(cell + 16)}")
+sleep(30)

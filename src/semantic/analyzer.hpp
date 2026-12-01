@@ -23,6 +23,7 @@ private:
     void inferStatements(Function& function, const std::vector<StmtPtr>& statements);
     ValueType inferExpression(Function& function, Expr& expression);
     ValueType mergeTypes(ValueType left, ValueType right) const;
+    ValueType refineType(ValueType known, ValueType found) const;
     void setSlotType(Function& function, int slot, ValueType type);
     void setSlotElementType(Function& function, int slot, ValueType elementType);
     void setSlotStructName(Function& function, int slot, const std::string& structName);

@@ -30,6 +30,33 @@ Uses `clang++` if present, else `g++`. Override with `CXX=...`.
 ./tests/run.sh                         # Linux
 ```
 
+## Automatic tests
+
+GitHub Actions runs these tests on every push and pull request, and every
+night with more random programs. They need Python 3 and run locally too:
+
+| Command | What it checks |
+|---------|----------------|
+| `python3 tests/ci/coverage.py` | every built-in function is called by a test program and every error code has a broken program |
+| `python3 tests/ci/diagnostics.py` | every program in `tests/diagnostics.txt` fails with its error code, a position and a hint |
+| `python3 tests/ci/builtins.py` | `tests/builtins/*.kth` print exactly what their `.out` files say (Windows-only modules must be rejected elsewhere) |
+| `python3 tests/ci/process.py` | reading, changing and stopping another running program |
+| `python3 tests/ci/fuzz_maps.py 1 50` | random map programs against Python (first seed, count) |
+| `python3 tests/ci/fuzz_together.py 1 50` | random `together` loops against the same loops without it |
+| `python3 tests/ci/races.py 10` | races between workers, with ThreadSanitizer (Linux, clang) |
+| `python3 tests/ci/assembly.py file.asm` | saved registers and stack alignment in every routine (`--emit-asm`) |
+| `python3 tests/ci/source.py` | no comments, matching source lists, text block sizes, no private files |
+
+`KITH_BACKEND` and `KITH_OPT` select the backend and optimization level.
+GitHub tests clang and gcc on Linux and MASM and LLVM on Windows. It also
+tests a compiler built with AddressSanitizer and UBSan (`KITH_CXXFLAGS`),
+and checks that every benchmark gives the same result as its C version.
+
+The coverage check shows that a test exists, not that it covers every case.
+Drawing on screen and `sys.open` are compiled but never run, because they
+need a desktop. A new built-in or error code without a test makes the run
+fail.
+
 ## Benchmarks
 
 ```bash

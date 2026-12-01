@@ -1,40 +1,182 @@
-name: build
+name: tests
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
-  linux:
+  rules:
+    name: source rules and coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Source rules
+        run: python3 tests/ci/source.py
+      - name: Every built-in and error code has a test
+        if: always()
+        run: python3 tests/ci/coverage.py
+
+  linux:
+    name: linux ${{ matrix.compiler }} ${{ matrix.level }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang++, g++]
+        level: [O2, O3]
+    env:
+      CXX: ${{ matrix.compiler }}
+      KITH_OPT: ${{ matrix.level }}
     steps:
       - uses: actions/checkout@v5
       - name: Build compiler
         run: ./scripts/build.sh
-      - name: Run tests
+      - name: Test programs
         run: ./tests/run.sh
+      - name: Every error message
+        if: always()
+        run: python3 tests/ci/diagnostics.py
+      - name: Every built-in function
+        if: always()
+        run: python3 tests/ci/builtins.py
+      - name: Memory of another process
+        if: always()
+        run: python3 tests/ci/process.py
 
   windows:
+    name: windows ${{ matrix.backend }} ${{ matrix.level }}
     runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: masm
+            level: O2
+          - backend: llvm
+            level: O2
+          - backend: llvm
+            level: O3
+    env:
+      KITH_BACKEND: ${{ matrix.backend }}
+      KITH_OPT: ${{ matrix.level }}
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v5
-      - name: Build compiler
-        shell: pwsh
-        run: .\scripts\build.ps1
-      - name: Run tests (masm backend)
-        shell: pwsh
-        run: .\tests\smoke.ps1
       - name: Install LLVM
-        shell: pwsh
+        if: matrix.backend == 'llvm'
         run: |
           if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
             choco install llvm --no-progress -y
           }
           $clang = (Get-Command clang -ErrorAction SilentlyContinue).Source
           if (-not $clang) { throw "clang was not installed" }
-          Write-Host "clang: $clang"
           Split-Path -Parent $clang | Out-File -FilePath $env:GITHUB_PATH -Append
-      - name: Run tests (llvm backend)
-        shell: pwsh
-        run: .\tests\smoke.ps1 -Backend llvm
+      - name: Build compiler
+        run: .\scripts\build.ps1
+      - name: Test programs
+        run: .\tests\smoke.ps1 -Backend ${{ matrix.backend }} -OptLevel ${{ matrix.level }}
+      - name: Every error message
+        if: always()
+        run: python tests/ci/diagnostics.py
+      - name: Every built-in function
+        if: always()
+        run: python tests/ci/builtins.py
+      - name: Memory of another process
+        if: always()
+        run: python tests/ci/process.py
+      - name: Random programs
+        if: always()
+        run: |
+          python tests/ci/fuzz_maps.py 1000 10
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tests/ci/fuzz_together.py 1000 15
+      - name: Registers and stack in every assembly routine
+        if: always() && matrix.backend == 'masm'
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          foreach ($name in "system", "text", "draw") {
+            .\kith.exe --build tests\builtins\$name.kth -out build\audit-$name.exe --backend masm --emit-asm --force
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          .\kith.exe --build tests\cases\together.kth -out build\audit-together.exe --backend masm --emit-asm --force
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tests/ci/assembly.py (Get-ChildItem build\audit-*.asm | ForEach-Object FullName)
+
+  compiler-memory:
+    name: compiler memory errors
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CXX: clang++
+      KITH_CXXFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+      ASAN_OPTIONS: detect_stack_use_after_return=1
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build checked compiler
+        run: ./scripts/build.sh
+      - name: Compile every test program
+        run: ./tests/run.sh
+      - name: Compile every broken program
+        if: always()
+        run: python3 tests/ci/diagnostics.py
+      - name: Compile every built-in
+        if: always()
+        run: python3 tests/ci/builtins.py
+
+  races:
+    name: races between workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build compiler
+        run: ./scripts/build.sh
+      - name: Race detector
+        run: python3 tests/ci/races.py ${{ github.event_name == 'schedule' && 60 || 15 }}
+
+  random:
+    name: random programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      COUNT: ${{ github.event_name == 'schedule' && 500 || 60 }}
+      FIRST: ${{ github.event_name == 'schedule' && github.run_number || 0 }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build compiler
+        run: ./scripts/build.sh
+      - name: Maps against Python
+        run: python3 tests/ci/fuzz_maps.py $((FIRST * 1000 + 1)) "$COUNT"
+      - name: together against normal loops
+        if: always()
+        run: python3 tests/ci/fuzz_together.py $((FIRST * 1000 + 1)) "$COUNT"
+
+  benchmarks:
+    name: benchmarks give the same results as C
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build compiler
+        run: ./scripts/build.sh
+      - name: Run benchmarks
+        run: |
+          set -o pipefail
+          ./bench/run.sh | tee results.txt
+          ! grep -q MISMATCH results.txt

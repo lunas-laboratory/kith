@@ -5589,6 +5589,7 @@ kith_string_concat_fail:
 kith_string_concat ENDP
 
 kith_parse_int PROC
+    push rsi
     mov rsi, rcx
     xor eax, eax
     mov r9d, 1
@@ -5625,10 +5626,13 @@ kith_parse_done:
     jns kith_parse_ok
     neg rax
 kith_parse_ok:
+    pop rsi
     ret
 kith_parse_int ENDP
 
 kith_parse_float PROC
+    push rbx
+    push rsi
     mov rsi, rcx
     xor eax, eax
     xor ebx, ebx
@@ -5693,6 +5697,8 @@ kith_parse_float_done:
     movq xmm1, rax
     xorpd xmm0, xmm1
 kith_parse_float_ok:
+    pop rsi
+    pop rbx
     ret
 kith_parse_float ENDP
 
@@ -7779,7 +7785,7 @@ kith_plist_count:
 kith_plist_fill:
     cmp r14, r13
     jae kith_plist_bump
-    lea rbx, [rsp+84h]
+    lea rbx, [rsp+6Ch]
     mov rcx, rbx
     call lstrlenA
     mov r15, rax

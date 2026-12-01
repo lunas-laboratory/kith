@@ -1,0 +1,33 @@
+#use process
+
+pid = string.parse_int(sys.args(1))
+cell = string.parse_int(sys.args(2))
+name = sys.args(3)
+output.line("found: {process.id(name) == pid}")
+target = process.open(name)
+same = process.open_id(pid)
+output.line("opened: {target > 0} {same > 0} {same != target}")
+output.line("read: {process.read64(target, cell) == 0x1122334455667788} {process.read32(target, cell + 8)} {process.read16(target, cell)} {process.read8(target, cell)} {process.read(target, cell + 8)}")
+base = process.main_module(target)
+size = process.module_size(target, name)
+output.line("module: {base != 0} {base == process.module(target, name)} {size > 4096} {process.module(target, "missing.module")}")
+output.line("find: {memory.find(target, cell, 64, "88 77 ?? 55 44") == cell} {memory.find(target, cell, 64, "88 78")}")
+buffer = memory.allocate(8)
+output.line("bytes: {process.read_bytes(target, cell, buffer, 8)} {memory.read(buffer) == 0x1122334455667788}")
+memory.write8(buffer, 77)
+output.line("write: {process.write_bytes(target, cell + 16, buffer, 1)} {process.write_float(target, cell + 24, 1.5)} {process.read_float(target, cell + 24)} {process.write_double(target, cell + 32, 2.5)} {process.read_double(target, cell + 32)}")
+output.line("sizes: {process.write8(target, cell + 40, 300)} {process.read8(target, cell + 40)} {process.write16(target, cell + 42, 70000)} {process.read16(target, cell + 42)} {process.write32(target, cell + 44, -1)} {process.read32(target, cell + 44)} {process.write64(target, cell + 48, -1)} {process.read64(target, cell + 48)}")
+output.line("signal: {process.write(target, cell + 8, 99)}")
+sleep(0.5)
+listed = 0
+for running in process.list() {
+    if string.lower(running) == string.lower(name) {
+        listed = 1
+    }
+}
+output.line("listed: {listed}")
+output.line("invalid: {process.read32(target, 16)} {process.write32(target, 16, 1)} {process.open("missing_program_kith")}")
+output.line("kill: {process.kill(target)}")
+sleep(0.5)
+output.line("after: {process.read32(target, cell)} {process.write32(target, cell, 1)}")
+output.line("close: {process.close(target)} {process.close(target)} {process.close(same)}")
