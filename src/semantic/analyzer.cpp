@@ -150,17 +150,22 @@ void Analyzer::setSlotType(Function& function, int slot, ValueType type) {
 
 void Analyzer::setSlotElementType(Function& function, int slot, ValueType elementType) {
     if (slot < 0 || static_cast<std::size_t>(slot) >= function.slotElementTypes.size()) return;
-    const auto merged = mergeTypes(function.slotElementTypes[static_cast<std::size_t>(slot)], elementType);
-    if (merged != function.slotElementTypes[static_cast<std::size_t>(slot)]) {
-        function.slotElementTypes[static_cast<std::size_t>(slot)] = merged;
+    auto& stored = function.slotElementTypes[static_cast<std::size_t>(slot)];
+    if (stored == ValueType::Unknown && elementType != ValueType::Unknown) {
+        stored = elementType;
         typesChanged_ = true;
     }
+}
+
+void Analyzer::setSlotDetails(Function& function, int slot, const Expr& value) {
+    if (value.type == ValueType::Array) setSlotElementType(function, slot, value.elementType);
+    if (value.type == ValueType::Struct) setSlotStructName(function, slot, value.structName);
 }
 
 void Analyzer::setSlotStructName(Function& function, int slot, const std::string& structName) {
     if (slot < 0 || static_cast<std::size_t>(slot) >= function.slotStructNames.size()) return;
     auto& stored = function.slotStructNames[static_cast<std::size_t>(slot)];
-    if (stored != structName) {
+    if (stored.empty() && !structName.empty()) {
         stored = structName;
         typesChanged_ = true;
     }
@@ -208,6 +213,20 @@ void Analyzer::setReturnType(Function& function, ValueType type) {
     const auto merged = mergeTypes(function.returnType, type);
     if (merged != function.returnType) {
         function.returnType = merged;
+        typesChanged_ = true;
+    }
+}
+
+void Analyzer::setReturnValue(Function& function, Expr& value) {
+    setReturnType(function, inferExpression(function, value));
+    if (value.type == ValueType::Array && function.returnElementType == ValueType::Unknown &&
+        value.elementType != ValueType::Unknown) {
+        function.returnElementType = value.elementType;
+        typesChanged_ = true;
+    }
+    if (value.type == ValueType::Struct && function.returnStructName.empty() &&
+        !value.structName.empty()) {
+        function.returnStructName = value.structName;
         typesChanged_ = true;
     }
 }
@@ -435,7 +454,7 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
         }
         case Expr::Kind::ArrayLiteral: {
             if (expression.arguments.empty()) {
-                expression.elementType = ValueType::Integer;
+                expression.elementType = ValueType::Unknown;
                 expression.type = ValueType::Array;
                 return expression.type;
             }
@@ -647,22 +666,9 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
             }
             if (expression.text == "array.push" || expression.text == "array.concat") {
                 expression.elementType = expression.arguments.front()->elementType;
-                const Expr& first = *expression.arguments.front();
-                if (first.kind == Expr::Kind::ArrayLiteral && first.arguments.empty() &&
-                    arguments.size() >= 2) {
-                    const ValueType other = expression.text == "array.push"
-                        ? arguments[1]
-                        : expression.arguments[1]->elementType;
-                    expression.elementType = other;
-                    if (expression.elementType != ValueType::String &&
-                        expression.elementType != ValueType::Float &&
-                        expression.elementType != ValueType::Pointer &&
-                        expression.elementType != ValueType::Array &&
-                        expression.elementType != ValueType::Struct)
-                        expression.elementType = ValueType::Integer;
-                }
-                if (expression.elementType == ValueType::Unknown)
-                    expression.elementType = ValueType::Integer;
+                if (expression.elementType == ValueType::Unknown && arguments.size() >= 2)
+                    expression.elementType = expression.text == "array.push"
+                        ? arguments[1] : expression.arguments[1]->elementType;
                 return expression.type = ValueType::Array;
             }
             if (expression.text == "array.pop") {
@@ -723,10 +729,14 @@ ValueType Analyzer::inferExpression(Function& function, Expr& expression) {
                     typesChanged_ = true;
                 }
                 const auto slot = target.slots.find(target.parameters[i]);
-                if (slot != target.slots.end())
+                if (slot != target.slots.end()) {
                     setSlotType(target, slot->second, target.parameterTypes[i]);
+                    setSlotDetails(target, slot->second, *expression.arguments[i]);
+                }
             }
             expression.type = target.returnType;
+            expression.elementType = target.returnElementType;
+            expression.structName = target.returnStructName;
             return expression.type;
         }
     }
@@ -766,8 +776,8 @@ void Analyzer::inferStatements(Function& function, const std::vector<StmtPtr>& s
                 inferExpression(function, *statement->expression);
                 break;
             case Stmt::Kind::Return:
-                setReturnType(function, statement->expression
-                    ? inferExpression(function, *statement->expression) : ValueType::Integer);
+                if (statement->expression) setReturnValue(function, *statement->expression);
+                else setReturnType(function, ValueType::Integer);
                 break;
             case Stmt::Kind::While:
                 inferExpression(function, *statement->expression);
@@ -843,7 +853,7 @@ void Analyzer::inferTypes(Program& program) {
             if (function.name != "main" && !function.body.empty()) {
                 const auto& last = function.body.back();
                 if (last->kind == Stmt::Kind::Expression && last->expression)
-                    setReturnType(function, inferExpression(function, *last->expression));
+                    setReturnValue(function, *last->expression);
             }
         }
         for (auto& function : program.functions) {
@@ -892,10 +902,34 @@ void Analyzer::inferTypes(Program& program) {
         if (function.name != "main" && !function.body.empty()) {
             const auto& last = function.body.back();
             if (last->kind == Stmt::Kind::Expression && last->expression)
-                setReturnType(function, inferExpression(function, *last->expression));
+                setReturnValue(function, *last->expression);
         }
     }
     syncGlobals(program);
+}
+
+namespace {
+bool differentElements(ValueType expected, ValueType actual) {
+    return expected != ValueType::Unknown && actual != ValueType::Unknown && expected != actual;
+}
+}
+
+void Analyzer::checkArgumentDetails(const Function& target, const Expr& call) {
+    for (std::size_t i = 0; i < call.arguments.size(); ++i) {
+        const Expr& argument = *call.arguments[i];
+        const auto slot = static_cast<std::size_t>(target.slots.at(target.parameters[i]));
+        const bool otherStruct = argument.type == ValueType::Struct &&
+            target.slotTypes[slot] == ValueType::Struct &&
+            argument.structName != target.slotStructNames[slot];
+        const bool otherList = argument.type == ValueType::Array &&
+            differentElements(target.slotElementTypes[slot], argument.elementType);
+        if (otherStruct || otherList)
+            diagnostics_.error(argument.pos, "K267",
+                "'" + target.name + "' is called with different kinds of " +
+                    (otherStruct ? "structs" : "lists") + " for '" + target.parameters[i] + "'.",
+                otherStruct ? "Pass the same struct type in every call, or write one function per struct."
+                            : "Keep every list passed here the same: all whole numbers, all decimals, or all text.");
+    }
 }
 
 void Analyzer::checkExpression(Function& function, const Expr& expression, const Names& initialized) {
@@ -958,6 +992,18 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                 diagnostics_.error(expression.pos, "K235",
                     "array.concat expects arrays on both sides.",
                     "Write a = array.concat(a, b).");
+            else if (expression.text == "array.push" &&
+                     !compatible(expression.arguments.front()->elementType,
+                                 expression.arguments[1]->type))
+                diagnostics_.error(expression.pos, "K217",
+                    "This value has a different type than the rest of the list.",
+                    "Keep every element of a list the same type.");
+            else if (expression.text == "array.concat" &&
+                     differentElements(expression.arguments.front()->elementType,
+                                       expression.arguments[1]->elementType))
+                diagnostics_.error(expression.pos, "K217",
+                    "These two lists hold different types of values.",
+                    "Join only lists with the same type of elements.");
             for (const auto& argument : expression.arguments)
                 checkExpression(function, *argument, initialized);
             return;
@@ -1072,8 +1118,9 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                     "' expects " + std::to_string(functionIt->second) + " argument(s), but got " +
                     std::to_string(expression.arguments.size()) + ".",
                     "Make the call match the declared parameter list.");
-            } else if (&function == script_) {
-                checkGlobalsReady(expression, initialized);
+            } else {
+                checkArgumentDetails(*functionsByName_.at(expression.text), expression);
+                if (&function == script_) checkGlobalsReady(expression, initialized);
             }
         }
         for (const auto& argument : expression.arguments)
@@ -1568,7 +1615,12 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                     ? ValueType::Unknown
                     : function.slotTypes[static_cast<std::size_t>(slot->second)];
                 const auto actual = statement->expression->type;
-                if (!compatible(expected, actual))
+                const bool otherElements = expected == ValueType::Array &&
+                    actual == ValueType::Array && slot != function.slots.end() &&
+                    differentElements(
+                        function.slotElementTypes[static_cast<std::size_t>(slot->second)],
+                        statement->expression->elementType);
+                if (!compatible(expected, actual) || otherElements)
                     diagnostics_.error(statement->pos, "K217", "Variable '" + statement->name +
                         "' is assigned incompatible value types.",
                         "Use one consistent value type or convert the value explicitly.");

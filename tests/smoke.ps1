@@ -59,7 +59,7 @@ Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered
                                        "label: items: 3, ratio: 1.500000000, tag: hello (40)")
 Invoke-KithCase "math"     -Expected @("sqrt: 3.000000000", "sin90: 1.000000000", "pi_value: 3.14")
 Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.500000000")
-Invoke-KithCase "files"    -Expected @("write: 1", "text: hello", "missing: 0")
+Invoke-KithCase "files"    -Expected @("write: 1", "text: hello", "missing: 0", "listed: 1", "cpu known: 1")
 Invoke-KithCase "modules"  -Expected @("sum: 30", "double: 60")
 Invoke-KithCase "params"   -Expected @("sum: 15", "mix: 16.000000000")
 Invoke-KithCase "bitwise"  -Expected @("and: 10", "or: 171", "xor: 85", "not: -171", "shl: 2720",
@@ -69,6 +69,27 @@ Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "
                                        "float: 3.500000000", "saturate: 9223372036854775807")
 Invoke-KithCase "globals"  -Expected @("visits: 2", "hello, ada and 2 more", "origin.x: 6 scale: 5.000000000",
                                        "calls: 5", "shadow: 100 total: 7", "numbers: 2 4 6")
+Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "point: 42 210", "labels: n0-n1-n2")
+Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3")
+
+$SingleSource = Join-Path $BuildDirectory "together_single.kth"
+$SingleProgram = Join-Path $BuildDirectory "together_single.exe"
+$TogetherProgram = Join-Path $BuildDirectory "case-together.exe"
+(Get-Content (Join-Path $Root "tests\cases\together.kth")) -replace " together \{", " {" | Set-Content $SingleSource
+$SingleBuild = & $Compiler --build $SingleSource -out $SingleProgram --force --backend $Backend --opt-level $OptLevel 2>&1 | Out-String
+if ($LASTEXITCODE -eq 0) { $SingleExpected = & $SingleProgram | Out-String } else { $SingleExpected = "" }
+$Different = 0
+for ($Run = 0; $Run -lt 10; $Run++) {
+    if ((& $TogetherProgram | Out-String) -cne $SingleExpected) { $Different++ }
+}
+if ($SingleExpected -ne "" -and $Different -eq 0) {
+    Write-Host "[PASS] together matches the same loops without together" -ForegroundColor Green
+} else {
+    Write-Host ("[FAIL] together differs from the same loops without together (" + $Different + " of 10 runs)") -ForegroundColor Red
+    Write-Host $SingleBuild
+    $Failures++
+}
+
 Invoke-KithCase "net"      -Expected @("sent: 62", "status: 1", "length: 1", "body: 1")
 Invoke-KithCase "match"    -Expected @("d0: zero", "d2: small", "d50: medium", "d100: large",
                                        "before stop: 2")

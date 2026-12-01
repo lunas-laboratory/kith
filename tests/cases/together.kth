@@ -1,0 +1,190 @@
+struct Settings {
+    scale
+    name
+}
+
+func is_prime(n) {
+    if n < 2 {
+        return 0
+    }
+    for d = 2; d * d <= n; d += 1 {
+        if n % d == 0 {
+            return 0
+        }
+    }
+    return 1
+}
+
+func squares_below(limit) {
+    sum = 0
+    for i = 0 to limit together {
+        sum += i * i
+    }
+    return sum
+}
+
+func label(n) {
+    text = "item"
+    if n % 2 == 0 {
+        text = "even"
+    }
+    return "{text}{n}"
+}
+
+func add_primes(limit) {
+    global found
+    for n = 0 to limit together {
+        found += is_prime(n)
+    }
+}
+
+numbers = []
+for i = 0 to 1000 {
+    numbers = array.push(numbers, (i * 7919) % 1009)
+}
+
+total = 5
+low = 1000000
+high = -1000000
+bits = 0
+flips = 0
+for n in numbers together {
+    total += n
+    low = math.min(low, n)
+    high = math.max(high, n)
+    bits |= n
+    flips ^= n
+}
+output.line("total: {total} low: {low} high: {high} bits: {bits} flips: {flips}")
+
+primes = 0
+for n = 0 to 200000 together {
+    primes += is_prime(n)
+}
+output.line("primes: {primes}")
+
+best = -1
+winner = 0
+last_best = -1
+last_winner = 0
+for i = 0 to numbers.length together {
+    score = numbers[i] % 100
+    if score > best {
+        best = score
+        winner = i
+    }
+    if last_best <= score {
+        last_winner = i
+        last_best = score
+    }
+}
+output.line("best: {best} first: {winner} last: {last_winner}")
+
+words = ["pear", "apple", "fig", "banana"]
+smallest = "zzz"
+for word in words together {
+    if word < smallest {
+        smallest = word
+    }
+}
+output.line("smallest: {smallest}")
+
+labels = ["start"]
+for i = 0 to 2000 together {
+    if i % 500 == 0 {
+        labels = array.push(labels, label(i))
+    }
+}
+output.line("labels: {string.join(labels, " ")}")
+
+halves = []
+for n in [1, 2, 3, 4] together {
+    halves = array.push(halves, n / 2.0)
+}
+output.line("halves: {halves[0]} {halves[3]} count: {halves.length}")
+
+found_at = -1
+seen = false
+for i = 0 to 5000 together {
+    if i % 1234 == 1233 {
+        found_at = i
+        seen = true
+    }
+}
+output.line("last match: {found_at} seen: {seen}")
+
+doubled = array(1000)
+for i = 0 to doubled.length together {
+    doubled[i] = numbers[i] * 2
+}
+output.line("doubled: {doubled[0]} {doubled[999]}")
+
+settings = Settings(3, "grid")
+width = 40
+height = 30
+grid = array(width * height)
+for y = 0 to height together {
+    for x = 0 to width {
+        grid[y * width + x] = (x + y) * settings.scale
+    }
+}
+corner = grid[height * width - 1]
+output.line("{settings.name}: {grid[41]} {corner}")
+
+shift = array(10, 1)
+same = shift
+for i = 0 to 9 together {
+    shift[i] = same[i + 1] + shift[i]
+}
+output.line("shared list: {shift[0]} {shift[8]} {shift[9]}")
+
+nested = 0
+for a = 0 to 20 together {
+    inner = 0
+    for b = 0 to 300 together {
+        inner += a * b
+    }
+    nested += inner + squares_below(a)
+}
+output.line("nested: {nested}")
+
+skipped = 0
+repeat 1000 together {
+    if numbers.length < 10 {
+        continue
+    }
+    skipped += 1
+}
+output.line("rounds: {skipped}")
+
+found = 0
+add_primes(1000)
+output.line("global: {found}")
+
+average = 0.0
+for n in numbers together {
+    average += n / 1000.0
+}
+output.line("average: {average}")
+
+story = ""
+for word in words together {
+    story = string.concat(story, "{word}.")
+}
+output.line(story)
+
+for i = 0 to 6 together {
+    sleep((6 - i) * 0.02)
+    output.write("line ")
+    output.line("{i}")
+}
+
+empty = 0
+i = 7
+for i = 5 to 5 together {
+    empty += 1
+}
+for i = 0 to 3 together {
+    empty += 10
+}
+output.line("empty: {empty} i: {i}")

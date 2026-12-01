@@ -8,3 +8,13 @@ text2 = file.read(name)
 output.line("text2: {text2}")
 file.remove(name)
 output.line("missing: {file.exists(name)}")
+
+cases = file.list("tests/cases")
+found = 0
+for entry in cases {
+    if entry == "files.kth" {
+        found += 1
+    }
+}
+output.line("listed: {found}")
+output.line("cpu known: {sys.cpu() > 0}")

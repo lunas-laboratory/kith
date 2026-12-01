@@ -37,6 +37,9 @@ private:
     StmtPtr parseForIn(const Token& item);
     StmtPtr parseForClause();
     StmtPtr parseRepeat();
+    bool matchTogether();
+    void rejectTogether();
+    StmtPtr makeCountedLoop(const std::string& counter, ExprPtr limit, SourcePos pos) const;
     StmtPtr parseMatch();
     StmtPtr parseGlobal();
     ExprPtr makeName(const std::string& name, SourcePos pos) const;

@@ -49,7 +49,7 @@ run_case strings "joined: hello!" "head: hello" "ordered: -1" \
     "label: items: 3, ratio: 1.500000000, tag: hello (40)"
 run_case math "sqrt: 3.000000000" "sin90: 1.000000000" "pi_value: 3.14"
 run_case structs "x: 10" "y2: 99" "speed: 1.500000000"
-run_case files "write: 1" "text: hello" "missing: 0"
+run_case files "write: 1" "text: hello" "missing: 0" "listed: 1" "cpu known: 1"
 run_case modules "sum: 30" "double: 60"
 run_case params "sum: 15" "mix: 16.000000000"
 run_case bitwise "and: 10" "or: 171" "xor: 85" "not: -171" "shl: 2720" "sar: -11" \
@@ -58,6 +58,28 @@ run_case compound "total: 5" "element: 43" "steps: 12" "int: 3 -3" "float: 3.500
     "saturate: 9223372036854775807"
 run_case globals "visits: 2" "hello, ada and 2 more" "origin.x: 6 scale: 5.000000000" "calls: 5" \
     "shadow: 100 total: 7" "numbers: 2 4 6"
+run_case passing "first: ada linus" "sum: 3.500000000" "point: 42 210" "labels: n0-n1-n2"
+run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3"
+
+single="$out/together_single.kth"
+sed 's/ together {/ {/' "$root/tests/cases/together.kth" >"$single"
+if ./kith --build "$single" -out "$out/together_single" --force >/dev/null 2>&1 &&
+    expected="$("$out/together_single")" && [ -n "$expected" ]; then
+    different=0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$("$out/together")" = "$expected" ] || different=$((different + 1))
+    done
+    if [ "$different" -eq 0 ]; then
+        echo "[PASS] together matches the same loops without together"
+    else
+        echo "[FAIL] together differs from the same loops without together ($different of 10 runs)"
+        failures=$((failures + 1))
+    fi
+else
+    echo "[FAIL] together without together (build or run)"
+    failures=$((failures + 1))
+fi
+
 run_case net "sent: 62" "status: 1" "length: 1" "body: 1"
 run_case match "d0: zero" "d2: small" "d50: medium" "d100: large" "before stop: 2"
 run_case literals "mb: 3145728" "name: kith" "neg: -2.500000000" "sep: 1000000" "bin: 15" \
@@ -115,6 +137,15 @@ check_diagnostic K258 'func add() {\n    count += 1\n}\ncount = 0\nadd()\n'
 check_diagnostic K259 'func show() {\n    output.line(count)\n}\nshow()\ncount = 0\n'
 check_diagnostic K257 'func f() {\n    global nope\n}\nx = 1\nf()\n'
 check_diagnostic K124 'count = 1\nglobal count\n'
+check_diagnostic K125 'x = 0\nwhile x < 3 together {\n    x += 1\n}\n'
+check_diagnostic K260 'a = 0\nfor i = 0 to 9 together {\n    a = a * 2 + i\n}\n'
+check_diagnostic K261 'for i = 0 to 9 together {\n    break\n}\n'
+check_diagnostic K262 'l = array(10)\nfor i = 0 to 9 together {\n    l[i + 1] = l[i]\n}\n'
+check_diagnostic K263 'func add(n) {\n    global t\n    t += n\n}\nt = 0\nfor i = 0 to 9 together {\n    add(i)\n}\n'
+check_diagnostic K264 'func ask() {\n    return input.line()\n}\nfor i = 0 to 9 together {\n    x = ask()\n}\n'
+check_diagnostic K265 'for i = 0 to 2.5 together {\n    output.line(i)\n}\n'
+check_diagnostic K266 'for i = 0 to 9 together {\n    i = 3\n}\n'
+check_diagnostic K267 'func first(l) {\n    return l[0]\n}\noutput.line(first([1]))\noutput.line(first(["a"]))\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'
 
 if [ "$failures" -ne 0 ]; then

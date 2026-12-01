@@ -49,11 +49,28 @@ output.line("sum: {add(total, 5)}")
 Loops are `while`, `repeat n`, `for i = 0 to n`, and `for x in array`;
 `match` picks between values and ranges. `&&` and `||` both short-circuit.
 
+## Use every core with one word
+
+```kith
+total = 0
+for n in numbers together {
+    total += n * n
+}
+```
+
+`together` runs the rounds of a loop at the same time. There are no threads
+or locks to manage: totals, best values and lists are combined correctly,
+and lists and output keep their order. Delete the word and you get the same
+answer; a loop where the compiler cannot prove that is rejected with an
+explanation. `docs/LANGUAGE.md` lists the few exceptions, such as the last
+digits of decimal sums. Loops that wait for the network get many more
+workers than CPU cores automatically.
+
 ## What exists
 
 Integers, floats, strings, arrays, structs, functions with up to 32
 parameters, program-wide constants, bitwise operators and compound
-assignment, `match`, file and console I/O (buffered like C stdio), string
+assignment, `match`, parallel `together` loops, file and console I/O (buffered like C stdio), string
 helpers, math, memory access, `#use` for splitting a program across files,
 and optional `process` / `draw` modules for Windows work.
 

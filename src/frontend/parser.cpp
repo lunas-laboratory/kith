@@ -476,6 +476,7 @@ StmtPtr Parser::parseWhile() {
     statement->kind = Stmt::Kind::While;
     statement->pos = tokens_[current_ - 1].pos;
     statement->expression = parseExpression();
+    rejectTogether();
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { after the while condition.");
     statement->body = parseBlock();
@@ -489,6 +490,7 @@ StmtPtr Parser::parseForClause() {
 StmtPtr Parser::parseForIn(const Token& item) {
     skipNewlines();
     auto collection = parseExpression();
+    const bool together = matchTogether();
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { after the for-in collection.");
     auto body = parseBlock();
@@ -506,17 +508,8 @@ StmtPtr Parser::parseForIn(const Token& item) {
     length->text = "length";
     length->left = makeName(arrName, pos);
 
-    auto loop = std::make_unique<Stmt>();
-    loop->kind = Stmt::Kind::For;
-    loop->pos = pos;
-    loop->initializer = makeAssign(idxName, makeInteger(0, pos), pos);
-    loop->expression = makeBinary("<", makeName(idxName, pos), std::move(length), pos);
-    auto step = std::make_unique<Stmt>();
-    step->kind = Stmt::Kind::Assign;
-    step->pos = pos;
-    step->name = idxName;
-    step->expression = makeBinary("+", makeName(idxName, pos), makeInteger(1, pos), pos);
-    loop->step = std::move(step);
+    auto loop = makeCountedLoop(idxName, std::move(length), pos);
+    loop->together = together;
 
     auto take = makeAssign(item.text,
         makeIndex(makeName(arrName, pos), makeName(idxName, pos), pos), pos);
@@ -555,6 +548,7 @@ StmtPtr Parser::parseFor() {
         ++current_;
         skipNewlines();
         auto endExpression = parseExpression();
+        statement->together = matchTogether();
 
         auto condition = std::make_unique<Expr>();
         condition->kind = Expr::Kind::Binary;
@@ -609,6 +603,7 @@ StmtPtr Parser::parseFor() {
     skipNewlines();
     if (!check(TokenKind::LeftBrace) && !check(TokenKind::End))
         statement->step = parseForClause();
+    rejectTogether();
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { after the for header.");
     statement->body = parseBlock();
@@ -620,10 +615,41 @@ StmtPtr Parser::parseRepeat() {
     statement->kind = Stmt::Kind::Repeat;
     statement->pos = tokens_[current_ - 1].pos;
     statement->expression = parseExpression();
+    if (matchTogether()) {
+        auto loop = makeCountedLoop("_kith_in_idx_" + std::to_string(nextSynthetic_++),
+                                    std::move(statement->expression), statement->pos);
+        loop->together = true;
+        statement = std::move(loop);
+    }
     skipNewlines();
     consume(TokenKind::LeftBrace, "Expected { after the repeat count.");
     statement->body = parseBlock();
     return statement;
+}
+
+bool Parser::matchTogether() {
+    if (!check(TokenKind::Identifier) || peek().text != "together") return false;
+    ++current_;
+    return true;
+}
+
+void Parser::rejectTogether() {
+    const SourcePos pos = peek().pos;
+    if (!matchTogether()) return;
+    diagnostics_.error(pos, "K125",
+        "together needs a loop whose number of rounds is known before it starts.",
+        "Use for item in list together, for i = 0 to n together, or repeat n together.");
+}
+
+StmtPtr Parser::makeCountedLoop(const std::string& counter, ExprPtr limit, SourcePos pos) const {
+    auto loop = std::make_unique<Stmt>();
+    loop->kind = Stmt::Kind::For;
+    loop->pos = pos;
+    loop->initializer = makeAssign(counter, makeInteger(0, pos), pos);
+    loop->expression = makeBinary("<", makeName(counter, pos), std::move(limit), pos);
+    loop->step = makeAssign(counter,
+        makeBinary("+", makeName(counter, pos), makeInteger(1, pos), pos), pos);
+    return loop;
 }
 
 StmtPtr Parser::parseGlobal() {

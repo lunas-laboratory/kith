@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstdint>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace kith {
@@ -68,6 +69,7 @@ std::string MasmEmitter::emit(const Program& program) {
            << "EXTERN GetFileSizeEx:PROC\n"
            << "EXTERN GetFileAttributesA:PROC\n"
            << "EXTERN SetFilePointerEx:PROC\n"
+           << workerImports()
            << "EXTERN CloseHandle:PROC\n"
            << "EXTERN lstrlenA:PROC\n"
            << "EXTERN lstrcmpA:PROC\n"
@@ -163,8 +165,8 @@ std::string MasmEmitter::emit(const Program& program) {
         result << "includelib user32.lib\n"
                << "includelib gdi32.lib\n";
     result << "\n.data\n";
-    result << "kith_net_table dq 64 dup(0)\n";
-    result << data_.str();
+    result << "kith_net_table dq 1024 dup(0)\n";
+    result << workerData() << data_.str();
     for (const auto& function : program.functions) {
         if (!function.topLevel) continue;
         for (std::size_t i = 0; i < function.slotGlobal.size(); ++i)
@@ -538,15 +540,26 @@ kith_out_write_done:
     ret
 kith_out_write ENDP
 
-kith_out_flush PROC
+kith_out_flush_now PROC
     sub rsp, 28h
     mov rdx, qword ptr [kith_out_used]
     test rdx, rdx
-    jz kith_out_flush_done
+    jz kith_out_flush_now_done
     mov qword ptr [kith_out_used], 0
     lea rcx, kith_out_buffer
     call kith_out_write
-kith_out_flush_done:
+kith_out_flush_now_done:
+    add rsp, 28h
+    ret
+kith_out_flush_now ENDP
+
+kith_out_flush PROC
+    sub rsp, 28h
+    call kith_worker_context
+    test rax, rax
+    jnz kith_out_flush_skip
+    call kith_out_flush_now
+kith_out_flush_skip:
     add rsp, 28h
     ret
 kith_out_flush ENDP
@@ -570,26 +583,25 @@ kith_out_line_buffered_done:
     ret
 kith_out_line_buffered ENDP
 
-kith_print PROC
+kith_out_put PROC
     push rbx
     push rsi
     push rdi
     sub rsp, 30h
     mov rsi, rcx
-    call lstrlenA
-    mov ebx, eax
+    mov rbx, rdx
     mov rdx, 65536
     sub rdx, qword ptr [kith_out_used]
     cmp rbx, rdx
-    jbe kith_print_append
-    call kith_out_flush
+    jbe kith_out_put_append
+    call kith_out_flush_now
     cmp rbx, 65536
-    jbe kith_print_append
+    jbe kith_out_put_append
     mov rcx, rsi
     mov rdx, rbx
     call kith_out_write
-    jmp kith_print_done
-kith_print_append:
+    jmp kith_out_put_done
+kith_out_put_append:
     mov rax, qword ptr [kith_out_used]
     lea rdi, kith_out_buffer
     add rdi, rax
@@ -597,44 +609,95 @@ kith_print_append:
     mov qword ptr [kith_out_used], rax
     xor edx, edx
     test rbx, rbx
-    jz kith_print_copy
+    jz kith_out_put_copy
     cmp byte ptr [rsi+rbx-1], 10
     sete dl
-kith_print_copy:
+kith_out_put_copy:
     mov qword ptr [rsp+20h], rdx
     mov rcx, rbx
     rep movsb
     cmp qword ptr [rsp+20h], 0
-    je kith_print_done
+    je kith_out_put_done
     call kith_out_line_buffered
     test eax, eax
-    jz kith_print_done
-    call kith_out_flush
-kith_print_done:
+    jz kith_out_put_done
+    call kith_out_flush_now
+kith_out_put_done:
     add rsp, 30h
     pop rdi
     pop rsi
     pop rbx
     ret
+kith_out_put ENDP
+
+kith_print PROC
+    push rbx
+    push rsi
+    sub rsp, 28h
+    mov rbx, rcx
+    call lstrlenA
+    mov esi, eax
+    call kith_worker_context
+    test rax, rax
+    jnz kith_print_hold
+    mov rcx, rbx
+    mov rdx, rsi
+    call kith_out_put
+    jmp kith_print_done
+kith_print_hold:
+    mov rcx, rax
+    xor edx, edx
+    mov r8, rbx
+    mov r9, rsi
+    call kith_hold_output
+kith_print_done:
+    add rsp, 28h
+    pop rsi
+    pop rbx
+    ret
 kith_print ENDP
 
-kith_print_err PROC
+kith_err_put PROC
     sub rsp, 48h
-    mov qword ptr [rsp+40], rcx
-    call kith_out_flush
+    mov qword ptr [rsp+28h], rcx
+    mov qword ptr [rsp+30h], rdx
+    call kith_out_flush_now
     mov ecx, -12
     call GetStdHandle
-    mov qword ptr [rsp+48], rax
-    mov rcx, qword ptr [rsp+40]
-    call lstrlenA
-    mov qword ptr [rsp+56], rax
-    mov qword ptr [rsp+32], 0
-    lea r9, [rsp+64]
-    mov rcx, qword ptr [rsp+48]
-    mov rdx, qword ptr [rsp+40]
-    mov r8d, dword ptr [rsp+56]
+    mov rcx, rax
+    mov rdx, qword ptr [rsp+28h]
+    mov r8d, dword ptr [rsp+30h]
+    lea r9, [rsp+38h]
+    mov qword ptr [rsp+20h], 0
     call WriteFile
     add rsp, 48h
+    ret
+kith_err_put ENDP
+
+kith_print_err PROC
+    push rbx
+    push rsi
+    sub rsp, 28h
+    mov rbx, rcx
+    call lstrlenA
+    mov esi, eax
+    call kith_worker_context
+    test rax, rax
+    jnz kith_print_err_hold
+    mov rcx, rbx
+    mov rdx, rsi
+    call kith_err_put
+    jmp kith_print_err_done
+kith_print_err_hold:
+    mov rcx, rax
+    mov edx, 1
+    mov r8, rbx
+    mov r9, rsi
+    call kith_hold_output
+kith_print_err_done:
+    add rsp, 28h
+    pop rsi
+    pop rbx
     ret
 kith_print_err ENDP
 
@@ -644,6 +707,13 @@ kith_sleep PROC
     sub rsp, 38h
     mov ebx, ecx
     call kith_out_flush
+    call kith_worker_context
+    test rax, rax
+    jz kith_sleep_start
+    mov ecx, ebx
+    call Sleep
+    jmp kith_sleep_done
+kith_sleep_start:
     call GetTickCount64
     mov rsi, rax
     mov eax, ebx
@@ -1265,6 +1335,7 @@ kith_memcmp_done:
 kith_memcmp ENDP
 )ASM";
     result << fileRuntime();
+    result << workerRuntime();
     result << stringRuntime();
     result << mathRuntime();
     if (processModuleActive_) result << processRuntime();
@@ -1566,7 +1637,10 @@ void MasmEmitter::emitStatement(const Function& function, const Stmt& statement)
 void MasmEmitter::emitExpression(const Function& function, const Expr& expression, int depth) {
     switch (expression.kind) {
         case Expr::Kind::Integer:
-            code_ << "    mov rax, " << expression.integer << "\n";
+            if (expression.integer == std::numeric_limits<std::int64_t>::min())
+                code_ << "    mov rax, 8000000000000000h\n";
+            else
+                code_ << "    mov rax, " << expression.integer << "\n";
             break;
         case Expr::Kind::Float: {
             const std::uint64_t bits = std::bit_cast<std::uint64_t>(expression.floating);
@@ -1851,8 +1925,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 code_ << "    xor eax, eax\n";
             break;
         case Expr::Kind::Call: {
-            if (expression.type == ValueType::Struct ||
-                structsByName_.count(expression.text)) {
+            if (structsByName_.count(expression.text)) {
                 const auto found = structsByName_.find(expression.text);
                 const int count = found == structsByName_.end()
                     ? static_cast<int>(expression.arguments.size())
@@ -1976,6 +2049,13 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitDrawCall(function, expression, drawCall.op, depth);
                 break;
             }
+            if (expression.text == "_kith.together") {
+                emitExpression(function, *expression.arguments[1], depth);
+                code_ << "    mov rdx, rax\n"
+                      << "    lea rcx, " << functionLabel(expression.arguments[0]->text) << "\n"
+                      << "    call kith_together\n";
+                break;
+            }
             if (expression.text == "float") {
                 emitAsFloat64(function, *expression.arguments.front(), depth);
                 break;
@@ -2061,9 +2141,9 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitExpression(function, *expression.arguments[1], depth + 2);
                 code_ << "    mov rdx, rax\n"
                       << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
-                      << "    call " << (expression.text == "file.write"
-                                            ? "kith_file_write" : "kith_file_append")
-                      << "\n";
+                      << "    lea r8, " << (expression.text == "file.write"
+                                               ? "kith_file_write" : "kith_file_append")
+                      << "\n    call kith_shared_call\n";
             } else if (expression.text == "file.exists") {
                 emitExpression(function, *expression.arguments.front(), depth);
                 code_ << "    mov rcx, rax\n"
@@ -3983,7 +4063,7 @@ kith_net_handle PROC
     sub rsp, 28h
     test rcx, rcx
     jz kith_net_handle_zero
-    cmp rcx, 64
+    cmp rcx, 1024
     ja kith_net_handle_zero
     lea rax, kith_net_table
     mov rax, qword ptr [rax+rcx*8-8]
@@ -3995,28 +4075,39 @@ kith_net_handle_zero:
     ret
 kith_net_handle ENDP
 kith_net_store PROC
-    sub rsp, 28h
+    push rbx
+    sub rsp, 20h
     test rcx, rcx
     jz kith_net_store_zero
     cmp rcx, -1
     je kith_net_store_zero
-    mov rdx, rcx
+    mov rbx, rcx
+    lea rcx, kith_shared_lock
+    call AcquireSRWLockExclusive
     lea rax, kith_net_table
     mov ecx, 1
 kith_net_store_loop:
     cmp qword ptr [rax+rcx*8-8], 0
     jne kith_net_store_next
-    mov qword ptr [rax+rcx*8-8], rdx
-    mov rax, rcx
-    add rsp, 28h
-    ret
+    mov qword ptr [rax+rcx*8-8], rbx
+    mov rbx, rcx
+    jmp kith_net_store_leave
 kith_net_store_next:
     inc rcx
-    cmp rcx, 64
+    cmp rcx, 1024
     jbe kith_net_store_loop
+    xor ebx, ebx
+kith_net_store_leave:
+    lea rcx, kith_shared_lock
+    call ReleaseSRWLockExclusive
+    mov rax, rbx
+    add rsp, 20h
+    pop rbx
+    ret
 kith_net_store_zero:
     xor eax, eax
-    add rsp, 28h
+    add rsp, 20h
+    pop rbx
     ret
 kith_net_store ENDP
 kith_net_connect PROC
@@ -5486,7 +5577,7 @@ kith_string_concat PROC
     push rbx
     push rsi
     push rdi
-    sub rsp, 28h
+    sub rsp, 20h
     mov rsi, rcx
     mov rdi, rdx
     call lstrlenA
@@ -5520,14 +5611,14 @@ kith_string_concat_copy_right:
     jmp kith_string_concat_copy_right
 kith_string_concat_ok:
     mov rax, r8
-    add rsp, 28h
+    add rsp, 20h
     pop rdi
     pop rsi
     pop rbx
     ret
 kith_string_concat_fail:
     lea rax, kith_empty_string
-    add rsp, 28h
+    add rsp, 20h
     pop rdi
     pop rsi
     pop rbx
@@ -6619,6 +6710,7 @@ kith_math_abs_i64 ENDP
 kith_rand_int PROC
     push rbx
     push rdi
+    sub rsp, 28h
     mov rax, rdx
     sub rax, rcx
     js kith_rand_int_low
@@ -6626,48 +6718,32 @@ kith_rand_int PROC
     jz kith_rand_int_low
     mov rbx, rcx
     mov rdi, rax
-    mov rax, qword ptr [kith_rand_seed]
-    mov rcx, rax
-    shr rcx, 12
-    xor rax, rcx
-    mov rcx, rax
-    shl rcx, 25
-    xor rax, rcx
-    mov rcx, rax
-    shr rcx, 27
-    xor rax, rcx
-    mov qword ptr [kith_rand_seed], rax
+    call kith_rand_next
     mov rcx, 02545F4914F6CDD1Dh
     mul rcx
     xor edx, edx
     div rdi
     mov rax, rdx
     add rax, rbx
+    add rsp, 28h
     pop rdi
     pop rbx
     ret
 kith_rand_int_low:
     mov rax, rcx
+    add rsp, 28h
     pop rdi
     pop rbx
     ret
 kith_rand_int ENDP
 
 kith_rand_float PROC
-    mov rax, qword ptr [kith_rand_seed]
-    mov rcx, rax
-    shr rcx, 12
-    xor rax, rcx
-    mov rcx, rax
-    shl rcx, 25
-    xor rax, rcx
-    mov rcx, rax
-    shr rcx, 27
-    xor rax, rcx
-    mov qword ptr [kith_rand_seed], rax
+    sub rsp, 28h
+    call kith_rand_next
     shr rax, 11
     cvtsi2sd xmm0, rax
     mulsd xmm0, qword ptr [kith_rand_unit]
+    add rsp, 28h
     ret
 kith_rand_float ENDP
 
