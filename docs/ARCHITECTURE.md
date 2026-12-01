@@ -8,9 +8,10 @@
 4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, from any file) and substitute the literal at each use (`semantic/constants.cpp`).
 5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program.
 6. **Lower together loops** — `semantic/effects.cpp` summarizes every function (globals read and written, containers changed, what its result may refer to, blocking built-ins) to a fixed point over the call graph. `semantic/together_plan.cpp` uses that to prove a loop safe or report why not, and `semantic/together_lower.cpp` moves the loop body into a task function. The parser only sets a flag on an ordinary `for`, so every earlier check treats it as a normal loop.
-7. **Optimize** — apply local constant folding before code generation.
-8. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-9. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
+7. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail`.
+8. **Optimize** — apply local constant folding before code generation.
+9. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
+10. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
@@ -83,7 +84,7 @@ the records in chunk order, which keeps lists ordered and ties stable.
 - In MASM, never pass an out-pointer into the callee's 32-byte shadow area (`[rsp]`–`[rsp+18h]` after the reserving `sub`): the callee owns that space and may clobber it. Route out-params through frame temps (`[rbp-x]`) or `[rsp+20h]` and above.
 - Inline x87 assembly must carry the `inteldialect` keyword (clang parses inline asm as AT&T otherwise).
 - The Windows prelude defines its own `memset`/`memcpy` (`nobuiltin`, plain loops) so optimizer-synthesized memory calls resolve locally instead of dragging in CRT objects that need more CRT symbols.
-- With `#use process` active, the generated program also contains process helpers that wrap `OpenProcess`, `CreateToolhelp32Snapshot`, `K32EnumProcessModules`, `K32GetModuleBaseNameA`, `K32GetModuleInformation`, `ReadProcessMemory`, `WriteProcessMemory` and `CloseHandle`, plus a 64 slot handle table that maps integer handle indexes to native handles. These helpers are Windows-only.
+- With `#use process` active, the generated program also contains process helpers that wrap `OpenProcess`, `CreateToolhelp32Snapshot`, `K32EnumProcessModules`, `K32GetModuleBaseNameA`, `K32GetModuleInformation`, `ReadProcessMemory`, `WriteProcessMemory` and `CloseHandle`, plus a 64 slot handle table that maps integer handle indexes to native handles. On Linux, `semantic/linux_memory.cpp` supplies the same functions, written in Kith on top of `_kith.syscall` (x86-64 numbers). Its handle table stores a pidfd per process. `memory.info` reads `/proc/self/maps` through `mmap`, never the heap, because heap pages may be read-only at that moment.
 
 ## Performance approach
 

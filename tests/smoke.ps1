@@ -56,7 +56,7 @@ Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
 Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1",
-                                       "label: items: 3, ratio: 1.500000000, tag: hello (40)")
+                                       "label: items: 3, ratio: 1.500000000, tag: hello (40)", "rows: 4 one|two||four", "file rows: 3 a|b|c")
 Invoke-KithCase "math"     -Expected @("sqrt: 3.000000000", "sin90: 1.000000000", "pi_value: 3.14")
 Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.500000000")
 Invoke-KithCase "files"    -Expected @("write: 1", "text: hello", "missing: 0", "listed: 1", "cpu known: 1")
@@ -69,6 +69,12 @@ Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "
                                        "float: 3.500000000", "saturate: 9223372036854775807")
 Invoke-KithCase "globals"  -Expected @("visits: 2", "hello, ada and 2 more", "origin.x: 6 scale: 5.000000000",
                                        "calls: 5", "shadow: 100 total: 7", "numbers: 2 4 6")
+Invoke-KithCase "maps"     -Expected @("bob: 42 size: 3", "has: 1 0 get: -1", "ada=36 bob=42 cleo=29",
+                                       "remove: 1 0", "order: bob,cleo,ada", "words: 3 2 1",
+                                       "prices: 2.250000000 3.500000000 1.000000000", "notes: filled",
+                                       "many: 4975 41610885000 0 0 90601", "built key: 1", "exit: 1",
+                                       "run: 7", "first", "second", "code: 0", "output: [captured] empty: []")
+Invoke-KithCase "memory"   -Expected @("write: 1111", "read: 77 5 4464 44 77", "floats: 1 1.500000000 1 2.000000000", "find: 1 0", "module: 1 listed: 1", "invalid: 0 0 0", "close: 1 0", "protect: 4 2 4")
 Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "point: 42 210", "labels: n0-n1-n2")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3")
 

@@ -1,0 +1,20 @@
+#use process
+
+me = open_id(process.current_id())
+cell = memory.allocate(64)
+memory.clear(cell, 64)
+output.line("write: {write64(me, cell, 77)}{write32(me, cell + 8, 5)}{write16(me, cell + 12, 70000)}{write8(me, cell + 14, 300)}")
+output.line("read: {read64(me, cell)} {read32(me, cell + 8)} {read16(me, cell + 12)} {read8(me, cell + 14)} {read(me, cell)}")
+output.line("floats: {write_float(me, cell + 16, 1.5)} {read_float(me, cell + 16)} {write_double(me, cell + 24, 2)} {read_double(me, cell + 24)}")
+output.line("find: {memory.find(me, int(cell), 64, "4D 00 ?? 00") == int(cell)} {memory.find(me, int(cell), 64, "4D 4D")}")
+output.line("module: {main_module(me) != 0} listed: {process.list().length > 0}")
+output.line("invalid: {read32(me, 16)} {read8(60, cell)} {open("no_such_program_kith")}")
+output.line("close: {close(me)} {close(me)}")
+
+block = memory.allocate(16384)
+page = (int(block) + 4095) & ~4095
+before = memory.info(page)
+memory.protect(page, 64, read)
+during = memory.info(page)
+memory.protect(page, 64, read, write)
+output.line("protect: {before} {during} {memory.info(page)}")

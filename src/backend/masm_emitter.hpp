@@ -65,6 +65,8 @@ private:
     int maxTemp(const std::vector<StmtPtr>& statements) const;
     int maxLoop(const std::vector<StmtPtr>& statements, int depth = 0) const;
     std::string functionLabel(const std::string& name) const;
+    std::string commandImports() const;
+    std::string commandRuntime() const;
     std::string workerImports() const;
     std::string workerData() const;
     std::string workerRuntime() const;

@@ -29,6 +29,13 @@ private:
     void setReturnType(Function& function, ValueType type);
     void setReturnValue(Function& function, Expr& value);
     void setSlotDetails(Function& function, int slot, const Expr& value);
+    void learnDetails(Function& function, const Expr& target, ValueType elementType,
+                      const std::string& structName);
+    void learnMap(Function& function, const Expr& map, ValueType key, ValueType value);
+    bool inferMapCall(Function& function, Expr& call);
+    bool checkMapCall(const Expr& call);
+    void checkMapKey(const Expr& map, const Expr& key);
+    void checkMapValue(const Expr& map, const Expr& value);
     void checkArgumentDetails(const Function& target, const Expr& call);
     void setStructFieldType(StructDef& definition, std::size_t field, ValueType type);
     bool isArrayOperation(const Expr& expression) const;

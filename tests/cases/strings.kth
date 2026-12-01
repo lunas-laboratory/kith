@@ -15,3 +15,9 @@ output.line("up: {up}")
 count = 3
 label = "items: {count}, ratio: {count / 2.0}, tag: {string.slice(text, 0, 5)}"
 output.line("label: {label} ({label.length})")
+
+rows = string.lines("one\r\ntwo\r\n\r\nfour")
+output.line("rows: {rows.length} {rows[0]}|{rows[1]}|{rows[2]}|{rows[3]}")
+saved = file.write("build/lines_case.txt", "a\r\nb\r\nc")
+rows = file.lines("build/lines_case.txt")
+output.line("file rows: {rows.length} {rows[0]}|{rows[1]}|{rows[2]}")

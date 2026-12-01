@@ -50,6 +50,7 @@ private:
     ExprPtr parseExpression(int minimumPrecedence = 1);
     ExprPtr parseUnary();
     ExprPtr parsePrimary();
+    ExprPtr parseMap();
     ExprPtr parseString(const Token& token);
     static std::size_t interpolationEnd(const std::string& raw, std::size_t at);
     int precedence(TokenKind kind) const;

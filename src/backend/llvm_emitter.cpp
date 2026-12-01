@@ -315,7 +315,8 @@ std::string LlvmEmitter::emit(const Program& program) {
         << "declare double @llvm.minnum.f64(double, double)\n"
         << "declare double @llvm.maxnum.f64(double, double)\n"
         << "declare i64 @llvm.fptosi.sat.i64.f64(double)\n"
-        << "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n";
+        << "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n"
+        << "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
     if (processModuleActive_)
         out << "declare ptr @OpenProcess(i32, i32, i32)\n"
             << "declare ptr @CreateToolhelp32Snapshot(i32, i32)\n"
@@ -383,9 +384,32 @@ std::string LlvmEmitter::emit(const Program& program) {
     for (const auto& definition : stringDefinitions_) out << definition;
     out << "\n";
     if (portableTarget())
-        out << posixRuntime() << "\n";
+        out << "@kith_process_records = internal global [192 x i64] zeroinitializer, align 8\n"
+            << posixRuntime() << "\n";
     out << runtimeFunctions() << "\n";
+    out << commandRuntime() << "\n";
     out << workerRuntime() << "\n";
+    out << "define internal i64 @kith_os_run(ptr %command) {\n"
+        << "entry:\n";
+    if (portableTarget())
+        out << "  %code = call i64 @kith_start_command(ptr %command, i32 1, i32 0)\n";
+    else
+        out << "  %open = call ptr @kith_string_concat(ptr @kith_shell_open, ptr %command)\n"
+            << "  %line = call ptr @kith_string_concat(ptr %open, ptr @kith_shell_close)\n"
+            << "  %code = call i64 @kith_start_command(ptr %line, i32 1, i32 0)\n";
+    out << "  ret i64 %code\n"
+        << "}\n\n"
+        << byteConstant("@kith_shell_open", "cmd.exe /d /s /c \"")
+        << byteConstant("@kith_shell_close", "\"")
+        << "define internal void @kith_fail(ptr %text) {\n"
+        << "entry:\n"
+        << "  call void @AcquireSRWLockExclusive(ptr @kith_order_lock)\n"
+        << "  %length = call i32 @lstrlenA(ptr %text)\n"
+        << "  %wide = zext i32 %length to i64\n"
+        << "  call void @kith_err_put(ptr %text, i64 %wide)\n"
+        << (portableTarget() ? "  call void @exit(i32 1)\n" : "  call void @ExitProcess(i32 1)\n")
+        << "  unreachable\n"
+        << "}\n\n";
     if (portableTarget())
         out << posixWorkerRuntime() << "\n";
     else
@@ -442,6 +466,7 @@ std::string LlvmEmitter::llvmType(ValueType type) const {
         case ValueType::String:
         case ValueType::Pointer:
         case ValueType::Array:
+        case ValueType::Map:
         case ValueType::Struct: return "ptr";
         case ValueType::Unknown:
         case ValueType::Integer: return "i64";
@@ -1637,6 +1662,20 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << ")\n";
                 return {result, ValueType::Integer};
             }
+            if (name == "os.output") {
+                Value command = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_os_output(ptr " << command.operand
+                      << ")\n";
+                return {result, ValueType::String};
+            }
+            if (name == "os.run") {
+                Value command = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @kith_os_run(ptr " << command.operand
+                      << ")\n";
+                return {result, ValueType::Integer};
+            }
             if (name == "sys.exec") {
                 Value command = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
                 const std::string result = newValue();
@@ -1813,6 +1852,47 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 body_ << "  " << result << " = call i64 @kith_string_has(ptr " << text.operand
                       << ", ptr " << needle.operand << ")\n";
                 return {result, ValueType::Integer};
+            }
+            if (name == "_kith.bits" || name == "_kith.value") {
+                Value value = emitExpression(*expression.arguments[0]);
+                const bool toBits = name == "_kith.bits";
+                if ((toBits ? value.type : expression.type) != ValueType::Float)
+                    return castValue(value, expression.type);
+                const std::string result = newValue();
+                body_ << "  " << result << (toBits ? " = bitcast double " : " = bitcast i64 ")
+                      << value.operand << (toBits ? " to i64\n" : " to double\n");
+                return {result, expression.type};
+            }
+            if (name == "_kith.syscall") {
+                std::string arguments;
+                for (const auto& argument : expression.arguments) {
+                    const Value value = castValue(emitExpression(*argument), ValueType::Integer);
+                    arguments += (arguments.empty() ? "i64 " : ", i64 ") + value.operand;
+                }
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 (i64, ...) @syscall(" << arguments << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.table")
+                return castValue({"@kith_process_records", ValueType::Pointer}, ValueType::Integer);
+            if (name == "_kith.bits32" || name == "_kith.value32") {
+                const bool toBits = name == "_kith.bits32";
+                const Value value = emitExpression(*expression.arguments[0]);
+                const std::string narrow = newValue();
+                const std::string cast = newValue();
+                const std::string result = newValue();
+                body_ << "  " << narrow << (toBits ? " = fptrunc double " : " = trunc i64 ")
+                      << value.operand << (toBits ? " to float\n" : " to i32\n")
+                      << "  " << cast << (toBits ? " = bitcast float " : " = bitcast i32 ")
+                      << narrow << (toBits ? " to i32\n" : " to float\n")
+                      << "  " << result << (toBits ? " = zext i32 " : " = fpext float ")
+                      << cast << (toBits ? " to i64\n" : " to double\n");
+                return {result, toBits ? ValueType::Integer : ValueType::Float};
+            }
+            if (name == "_kith.fail") {
+                Value text = emitExpression(*expression.arguments[0]);
+                body_ << "  call void @kith_fail(ptr " << text.operand << ")\n";
+                return {"0", ValueType::Integer};
             }
             if (name == "_kith.together") {
                 Value frame = castValue(emitExpression(*expression.arguments[1]), ValueType::Struct);
@@ -4031,6 +4111,12 @@ zero:
 
 define internal i64 @kith_sys_exec(ptr %command) {
 entry:
+  %code = call i64 @kith_start_command(ptr %command, i32 0, i32 134217728)
+  ret i64 %code
+}
+
+define internal i64 @kith_start_command(ptr %command, i32 %inherit, i32 %flags) {
+entry:
   %si = alloca [104 x i8], align 8
   %pi = alloca [24 x i8], align 8
   %code.slot = alloca i32, align 4
@@ -4058,7 +4144,7 @@ zbody:
   br label %zloop
 launch:
   store i32 104, ptr %si, align 4
-  %ok = call i32 @CreateProcessA(ptr null, ptr %buf, ptr null, ptr null, i32 0, i32 134217728, ptr null, ptr null, ptr %si, ptr %pi)
+  %ok = call i32 @CreateProcessA(ptr null, ptr %buf, ptr null, ptr null, i32 %inherit, i32 %flags, ptr null, ptr null, ptr %si, ptr %pi)
   %good = icmp ne i32 %ok, 0
   br i1 %good, label %wait, label %free.neg
 wait:
@@ -7643,9 +7729,21 @@ entry:
   %addr = ptrtoint ptr %address to i64
   %page = and i64 %addr, -4096
   %base = inttoptr i64 %page to ptr
-  %rounded = add i64 %bytes, 4095
+  %offset = and i64 %addr, 4095
+  %reach = add i64 %bytes, %offset
+  %rounded = add i64 %reach, 4095
   %span = and i64 %rounded, -4096
-  %result = call i32 @mprotect(ptr %base, i64 %span, i32 3)
+  %writable = and i32 %newProtect, 68
+  %can.write = icmp ne i32 %writable, 0
+  %executable = and i32 %newProtect, 112
+  %can.execute = icmp ne i32 %executable, 0
+  %readable = icmp ne i32 %newProtect, 1
+  %read.bit = zext i1 %readable to i32
+  %write.bit = select i1 %can.write, i32 2, i32 0
+  %execute.bit = select i1 %can.execute, i32 4, i32 0
+  %some = or i32 %read.bit, %write.bit
+  %mode = or i32 %some, %execute.bit
+  %result = call i32 @mprotect(ptr %base, i64 %span, i32 %mode)
   %ok = icmp eq i32 %result, 0
   %wide = zext i1 %ok to i32
   ret i32 %wide
@@ -7670,8 +7768,6 @@ bad:
 define internal i32 @WaitForSingleObject(ptr %handle, i32 %milliseconds) {
 entry:
   %pid = ptrtoint ptr %handle to i32
-  %status = alloca i32, align 4
-  %ignored = call i32 @waitpid(i32 %pid, ptr %status, i32 0)
   ret i32 0
 }
 
@@ -7684,7 +7780,11 @@ entry:
   %raw = load i32, ptr %status, align 4
   %shifted = lshr i32 %raw, 8
   %masked = and i32 %shifted, 255
-  store i32 %masked, ptr %code.out, align 4
+  %signal = and i32 %raw, 127
+  %stopped = icmp ne i32 %signal, 0
+  %signal.code = add i32 %signal, 128
+  %final = select i1 %stopped, i32 %signal.code, i32 %masked
+  store i32 %final, ptr %code.out, align 4
   ret i32 1
 }
 
