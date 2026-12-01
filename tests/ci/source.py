@@ -66,6 +66,10 @@ def main():
                          largest <= LITERAL_LIMIT, f"{largest} bytes")
     for name in PRIVATE:
         checks.check(f"{name} must not be in the repository", name not in files)
+    for name in files:
+        junk = "__pycache__" in name or name.startswith("build/") or \
+            name.endswith((".pyc", ".o", ".obj", ".exe", ".log", ".kithmeta"))
+        checks.check(f"{name} is a generated file", not junk)
     on_disk = {path.relative_to(kith.ROOT).as_posix()
                for path in (kith.ROOT / "src").rglob("*.cpp")}
     for script, separator in (("build.sh", "/"), ("build.ps1", "\\")):
