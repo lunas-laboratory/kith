@@ -42,6 +42,7 @@ night with more random programs. They need Python 3 and run locally too:
 | `python3 tests/ci/builtins.py` | `tests/builtins/*.kth` print exactly what their `.out` files say (Windows-only modules must be rejected elsewhere) |
 | `python3 tests/ci/process.py` | reading, changing and stopping another running program |
 | `python3 tests/ci/fuzz_maps.py 1 50` | random map programs against Python (first seed, count) |
+| `python3 tests/ci/fuzz_nested.py 1 50` | random lists, maps and structs inside each other against Python |
 | `python3 tests/ci/fuzz_together.py 1 50` | random `together` loops against the same loops without it |
 | `python3 tests/ci/races.py 10` | races between workers, with ThreadSanitizer (Linux, clang) |
 | `python3 tests/ci/assembly.py file.asm` | saved registers and stack alignment in every routine (`--emit-asm`) |

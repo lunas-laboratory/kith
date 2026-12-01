@@ -15,64 +15,58 @@ constexpr std::int64_t kWaitingLoop = 1;
 constexpr std::int64_t kOneAtATime = 2;
 constexpr std::int64_t kLightLoop = 4;
 
-VariableInfo infoOf(ValueType type, std::string structName = {}) {
-    return {type, ValueType::Unknown, std::move(structName)};
-}
-
-ExprPtr typed(Expr::Kind kind, const VariableInfo& info, const SourcePos& pos) {
+ExprPtr typed(Expr::Kind kind, const Type& type, const SourcePos& pos) {
     auto expression = std::make_unique<Expr>();
     expression->kind = kind;
     expression->pos = pos;
-    expression->type = info.type;
-    expression->elementType = info.elementType;
-    expression->structName = info.structName;
+    expression->type = type;
     return expression;
 }
 
-ExprPtr variable(const std::string& name, const VariableInfo& info, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Name, info, pos);
+ExprPtr variable(const std::string& name, const Type& type, const SourcePos& pos) {
+    auto expression = typed(Expr::Kind::Name, type, pos);
     expression->text = name;
     return expression;
 }
 
 ExprPtr counter(const std::string& name, const SourcePos& pos) {
-    return variable(name, infoOf(ValueType::Integer), pos);
+    return variable(name, ValueType::Integer, pos);
 }
 
 ExprPtr integer(std::int64_t value, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Integer, infoOf(ValueType::Integer), pos);
+    auto expression = typed(Expr::Kind::Integer, ValueType::Integer, pos);
     expression->integer = value;
     return expression;
 }
 
 ExprPtr decimal(double value, const SourcePos& pos) {
-    auto expression = typed(Expr::Kind::Float, infoOf(ValueType::Float), pos);
+    auto expression = typed(Expr::Kind::Float, ValueType::Float, pos);
     expression->floating = value;
     return expression;
 }
 
 ExprPtr binary(const std::string& op, ExprPtr left, ExprPtr right, ValueType type) {
-    auto expression = typed(Expr::Kind::Binary, infoOf(type), left->pos);
+    auto expression = typed(Expr::Kind::Binary, type, left->pos);
     expression->text = op;
     expression->left = std::move(left);
     expression->right = std::move(right);
     return expression;
 }
 
-ExprPtr call(const std::string& name, const VariableInfo& info, const SourcePos& pos,
+ExprPtr call(const std::string& name, const Type& type, const SourcePos& pos,
              std::vector<ExprPtr> arguments) {
-    auto expression = typed(Expr::Kind::Call, info, pos);
+    auto expression = typed(Expr::Kind::Call, type, pos);
     expression->text = name;
     expression->arguments = std::move(arguments);
     return expression;
 }
 
 template <typename... Arguments>
-ExprPtr callWith(const std::string& name, const VariableInfo& info, const SourcePos& pos,
+ExprPtr callWith(const std::string& name, const Type& type, const SourcePos& pos,
                  Arguments... arguments) {
     std::vector<ExprPtr> list;
     (list.push_back(std::move(arguments)), ...);
-    return call(name, info, pos, std::move(list));
+    return call(name, type, pos, std::move(list));
 }
 
 StmtPtr assign(const std::string& name, ExprPtr value) {
@@ -100,7 +94,7 @@ StmtPtr run(ExprPtr expression) {
 
 StmtPtr release(ExprPtr block) {
     const SourcePos pos = block->pos;
-    return run(callWith("memory.free", infoOf(ValueType::Integer), pos, std::move(block)));
+    return run(callWith("memory.free", ValueType::Integer, pos, std::move(block)));
 }
 
 StmtPtr when(ExprPtr condition, std::vector<StmtPtr> body) {
@@ -128,13 +122,13 @@ StmtPtr countedLoop(const std::string& name, ExprPtr first, ExprPtr limit,
     return loop;
 }
 
-ExprPtr emptyValue(const VariableInfo& info, const SourcePos& pos) {
-    if (info.type == ValueType::Float) return decimal(0.0, pos);
+ExprPtr emptyValue(const Type& type, const SourcePos& pos) {
+    if (type == ValueType::Float) return decimal(0.0, pos);
     return integer(0, pos);
 }
 
-ExprPtr extremeValue(const VariableInfo& info, bool lowest, const SourcePos& pos) {
-    if (info.type == ValueType::Float) {
+ExprPtr extremeValue(const Type& type, bool lowest, const SourcePos& pos) {
+    if (type == ValueType::Float) {
         const double infinity = std::numeric_limits<double>::infinity();
         return decimal(lowest ? -infinity : infinity, pos);
     }
@@ -142,16 +136,16 @@ ExprPtr extremeValue(const VariableInfo& info, bool lowest, const SourcePos& pos
                           : std::numeric_limits<std::int64_t>::max(), pos);
 }
 
-ExprPtr neutralValue(Merge merge, const VariableInfo& info, const SourcePos& pos) {
-    const bool fraction = info.type == ValueType::Float;
+ExprPtr neutralValue(Merge merge, const Type& type, const SourcePos& pos) {
+    const bool fraction = type == ValueType::Float;
     switch (merge) {
         case Merge::Product: return fraction ? decimal(1.0, pos) : integer(1, pos);
         case Merge::BitAnd: return integer(-1, pos);
-        case Merge::Max: return extremeValue(info, true, pos);
-        case Merge::Min: return extremeValue(info, false, pos);
-        case Merge::Append: return typed(Expr::Kind::ArrayLiteral, info, pos);
+        case Merge::Max: return extremeValue(type, true, pos);
+        case Merge::Min: return extremeValue(type, false, pos);
+        case Merge::Append: return typed(Expr::Kind::ArrayLiteral, type, pos);
         case Merge::Text: {
-            auto text = typed(Expr::Kind::String, info, pos);
+            auto text = typed(Expr::Kind::String, type, pos);
             text->stringParts.push_back({"", nullptr, pos});
             return text;
         }
@@ -159,13 +153,13 @@ ExprPtr neutralValue(Merge merge, const VariableInfo& info, const SourcePos& pos
     }
 }
 
-ExprPtr combined(Merge merge, const VariableInfo& info, ExprPtr whole, ExprPtr part) {
+ExprPtr combined(Merge merge, const Type& type, ExprPtr whole, ExprPtr part) {
     const SourcePos pos = whole->pos;
     const auto operation = [&](const char* op) {
-        return binary(op, std::move(whole), std::move(part), info.type);
+        return binary(op, std::move(whole), std::move(part), type);
     };
     const auto function = [&](const char* name) {
-        return callWith(name, info, pos, std::move(whole), std::move(part));
+        return callWith(name, type, pos, std::move(whole), std::move(part));
     };
     switch (merge) {
         case Merge::Sum: return operation("+");
@@ -181,14 +175,12 @@ ExprPtr combined(Merge merge, const VariableInfo& info, ExprPtr whole, ExprPtr p
     return nullptr;
 }
 
-void addVariable(Function& function, const std::string& name, const VariableInfo& info,
+void addVariable(Function& function, const std::string& name, const Type& type,
                  bool global = false) {
     if (function.slots.count(name)) return;
     function.slots.emplace(name, static_cast<int>(function.slotNames.size()));
     function.slotNames.push_back(name);
-    function.slotTypes.push_back(info.type);
-    function.slotElementTypes.push_back(info.elementType);
-    function.slotStructNames.push_back(info.structName);
+    function.slotTypes.push_back(type);
     function.slotGlobal.push_back(global);
 }
 
@@ -202,19 +194,18 @@ public:
     const std::string& name() const { return definition_.name; }
     std::int64_t size() const { return static_cast<std::int64_t>(definition_.fields.size()); }
 
-    void add(const std::string& field, const VariableInfo& info) {
+    void add(const std::string& field, const Type& type) {
         definition_.fields.push_back(field);
-        definition_.fieldTypes.push_back(info.type);
-        details_.push_back(info);
+        definition_.fieldTypes.push_back(type);
     }
 
     ExprPtr field(const std::string& owner, const std::string& name, const SourcePos& pos) const {
         for (std::size_t i = 0; i < definition_.fields.size(); ++i) {
             if (definition_.fields[i] != name) continue;
-            auto member = typed(Expr::Kind::Member, details_[i], pos);
+            auto member = typed(Expr::Kind::Member, definition_.fieldTypes[i], pos);
             member->text = name;
             member->fieldIndex = static_cast<int>(i);
-            member->left = variable(owner, infoOf(ValueType::Struct, definition_.name), pos);
+            member->left = variable(owner, structType(definition_.name), pos);
             return member;
         }
         return integer(0, pos);
@@ -224,7 +215,6 @@ public:
 
 private:
     StructDef definition_;
-    std::vector<VariableInfo> details_;
 };
 
 std::string setFlag(const std::string& name) {
@@ -281,17 +271,17 @@ private:
                         const SourcePos& pos) const {
         Record part("_kith_part_" + id, pos);
         const auto flag = [&](const std::string& name) {
-            part.add(setFlag(name), infoOf(ValueType::Integer));
+            part.add(setFlag(name), ValueType::Integer);
         };
         for (const auto& merged : plan.merged)
-            part.add(merged.name, variableInfo(function, merged.name));
+            part.add(merged.name, variableType(function, merged.name));
         for (const auto& update : plan.guarded) {
-            part.add(update.key, variableInfo(function, update.key));
-            for (const auto& name : update.followers) part.add(name, variableInfo(function, name));
+            part.add(update.key, variableType(function, update.key));
+            for (const auto& name : update.followers) part.add(name, variableType(function, name));
             flag(update.key);
         }
         for (const auto& last : plan.lastValues) {
-            part.add(last.name, variableInfo(function, last.name));
+            part.add(last.name, variableType(function, last.name));
             if (!last.everyRound) flag(last.name);
         }
         return part;
@@ -299,12 +289,12 @@ private:
 
     void markGuards(const LoopPlan& plan, const Function& function) const {
         for (const auto& update : plan.guarded) {
-            const bool text = variableInfo(function, update.key).type == ValueType::String;
+            const bool text = variableType(function, update.key) == ValueType::String;
             for (Stmt* site : update.sites) {
                 Branch& branch = site->branches.front();
                 branch.body.push_back(assign(setFlag(update.key), integer(1, site->pos)));
                 if (!text) continue;
-                auto unset = typed(Expr::Kind::Unary, infoOf(ValueType::Integer), site->pos);
+                auto unset = typed(Expr::Kind::Unary, ValueType::Integer, site->pos);
                 unset->text = "!";
                 unset->left = counter(setFlag(update.key), site->pos);
                 branch.condition = binary("||", std::move(unset), std::move(branch.condition),
@@ -318,22 +308,22 @@ private:
             task.body.push_back(assign(name, std::move(value)));
         };
         const auto flag = [&](const std::string& name) {
-            addVariable(task, setFlag(name), infoOf(ValueType::Integer));
+            addVariable(task, setFlag(name), ValueType::Integer);
             start(setFlag(name), integer(0, pos));
         };
         for (const auto& merged : plan.merged)
-            start(merged.name, neutralValue(merged.merge, variableInfo(task, merged.name), pos));
+            start(merged.name, neutralValue(merged.merge, variableType(task, merged.name), pos));
         for (const auto& update : plan.guarded) {
-            const VariableInfo info = variableInfo(task, update.key);
-            start(update.key, info.type == ValueType::String
-                ? emptyValue(info, pos)
-                : extremeValue(info, update.comparison[0] == '>', pos));
+            const Type type = variableType(task, update.key);
+            start(update.key, type == ValueType::String
+                ? emptyValue(type, pos)
+                : extremeValue(type, update.comparison[0] == '>', pos));
             for (const auto& name : update.followers)
-                start(name, emptyValue(variableInfo(task, name), pos));
+                start(name, emptyValue(variableType(task, name), pos));
             flag(update.key);
         }
         for (const auto& last : plan.lastValues) {
-            start(last.name, emptyValue(variableInfo(task, last.name), pos));
+            start(last.name, emptyValue(variableType(task, last.name), pos));
             if (!last.everyRound) flag(last.name);
         }
     }
@@ -348,14 +338,14 @@ private:
         task.parameters = {kFrame, kBegin, kEnd, kPart};
         task.parameterTypes = {ValueType::Struct, ValueType::Integer, ValueType::Integer,
                                ValueType::Struct};
-        addVariable(task, kFrame, infoOf(ValueType::Struct, frame.name()));
-        addVariable(task, kBegin, infoOf(ValueType::Integer));
-        addVariable(task, kEnd, infoOf(ValueType::Integer));
-        addVariable(task, kPart, infoOf(ValueType::Struct, part.name()));
-        addVariable(task, plan.counter, infoOf(ValueType::Integer));
+        addVariable(task, kFrame, structType(frame.name()));
+        addVariable(task, kBegin, ValueType::Integer);
+        addVariable(task, kEnd, ValueType::Integer);
+        addVariable(task, kPart, structType(part.name()));
+        addVariable(task, plan.counter, ValueType::Integer);
 
         const auto copyVariable = [&](const std::string& used) {
-            if (function.slots.count(used)) addVariable(task, used, variableInfo(function, used));
+            if (function.slots.count(used)) addVariable(task, used, variableType(function, used));
         };
         visitAllExpressions(loop.body, [&](const Expr& expression) {
             if (expression.kind == Expr::Kind::Name) copyVariable(expression.text);
@@ -378,7 +368,7 @@ private:
 
         const auto save = [&](const std::string& saved) {
             task.body.push_back(store(part.field(kPart, saved, pos),
-                                      variable(saved, variableInfo(task, saved), pos)));
+                                      variable(saved, variableType(task, saved), pos)));
         };
         for (const auto& merged : plan.merged) save(merged.name);
         for (const auto& update : plan.guarded) {
@@ -404,9 +394,9 @@ private:
         const auto address = [&](const std::string& name) {
             if (!function.slots.count(name))
                 for (const auto& other : program_.functions)
-                    if (other.topLevel) addVariable(function, name, variableInfo(other, name), true);
-            return callWith("int", infoOf(ValueType::Integer), pos,
-                            variable(name, variableInfo(function, name), pos));
+                    if (other.topLevel) addVariable(function, name, variableType(other, name), true);
+            return callWith("int", ValueType::Integer, pos,
+                            variable(name, variableType(function, name), pos));
         };
         for (const auto& [list, other] : plan.mustDiffer) {
             ExprPtr same = binary("==", address(list), address(other), ValueType::Integer);
@@ -425,9 +415,9 @@ private:
             return assign(name, part.field(piece, name, pos));
         };
         for (const auto& merged : plan.merged) {
-            const VariableInfo info = variableInfo(function, merged.name);
+            const Type type = variableType(function, merged.name);
             body.push_back(assign(merged.name,
-                combined(merged.merge, info, variable(merged.name, info, pos),
+                combined(merged.merge, type, variable(merged.name, type, pos),
                          part.field(piece, merged.name, pos))));
             if (merged.merge == Merge::Append)
                 body.push_back(release(part.field(piece, merged.name, pos)));
@@ -439,7 +429,7 @@ private:
             std::vector<StmtPtr> better;
             better.push_back(when(
                 binary(update.comparison, part.field(piece, update.key, pos),
-                       variable(update.key, variableInfo(function, update.key), pos),
+                       variable(update.key, variableType(function, update.key), pos),
                        ValueType::Integer),
                 std::move(taken)));
             body.push_back(when(part.field(piece, setFlag(update.key), pos), std::move(better)));
@@ -469,18 +459,18 @@ private:
         Record part = describePart(function, plan, id, pos);
         Record frame("_kith_frame_" + id, pos);
         for (const char* field : {"_kith_first", "_kith_limit", "_kith_words", "_kith_flags"})
-            frame.add(field, infoOf(ValueType::Integer));
+            frame.add(field, ValueType::Integer);
         for (const auto& captured : plan.captured)
-            frame.add(captured, variableInfo(function, captured));
+            frame.add(captured, variableType(function, captured));
 
-        const VariableInfo frameInfo = infoOf(ValueType::Struct, frame.name());
-        const VariableInfo partInfo = infoOf(ValueType::Struct, part.name());
-        const VariableInfo partsInfo{ValueType::Array, ValueType::Struct, part.name()};
-        addVariable(function, limit, infoOf(ValueType::Integer));
-        addVariable(function, frameName, frameInfo);
-        addVariable(function, parts, partsInfo);
-        addVariable(function, at, infoOf(ValueType::Integer));
-        addVariable(function, piece, partInfo);
+        const Type frameType = structType(frame.name());
+        const Type partType = structType(part.name());
+        const Type partsType = listType(partType);
+        addVariable(function, limit, ValueType::Integer);
+        addVariable(function, frameName, frameType);
+        addVariable(function, parts, partsType);
+        addVariable(function, at, ValueType::Integer);
+        addVariable(function, piece, partType);
 
         auto block = std::make_unique<Stmt>();
         block->kind = Stmt::Kind::Block;
@@ -495,27 +485,27 @@ private:
         values.push_back(integer(part.size(), pos));
         values.push_back(loopFlags(function, plan, pos));
         for (const auto& captured : plan.captured)
-            values.push_back(variable(captured, variableInfo(function, captured), pos));
-        steps.push_back(assign(frameName, call(frame.name(), frameInfo, pos, std::move(values))));
+            values.push_back(variable(captured, variableType(function, captured), pos));
+        steps.push_back(assign(frameName, call(frame.name(), frameType, pos, std::move(values))));
 
         std::vector<StmtPtr> combine = combineParts(function, plan, part, piece, pos);
         addTask(function, loop, plan, frame, part, taskName);
 
-        steps.push_back(assign(parts, callWith("_kith.together", partsInfo, pos,
-            counter(taskName, pos), variable(frameName, frameInfo, pos))));
+        steps.push_back(assign(parts, callWith("_kith.together", partsType, pos,
+            counter(taskName, pos), variable(frameName, frameType, pos))));
         if (!combine.empty()) {
-            auto element = typed(Expr::Kind::Index, partInfo, pos);
-            element->left = variable(parts, partsInfo, pos);
+            auto element = typed(Expr::Kind::Index, partType, pos);
+            element->left = variable(parts, partsType, pos);
             element->right = counter(at, pos);
             combine.insert(combine.begin(), assign(piece, std::move(element)));
-            auto length = typed(Expr::Kind::Member, infoOf(ValueType::Integer), pos);
+            auto length = typed(Expr::Kind::Member, ValueType::Integer, pos);
             length->text = "length";
-            length->left = variable(parts, partsInfo, pos);
+            length->left = variable(parts, partsType, pos);
             steps.push_back(countedLoop(at, integer(0, pos), std::move(length),
                                         std::move(combine)));
         }
-        steps.push_back(release(variable(parts, partsInfo, pos)));
-        steps.push_back(release(variable(frameName, frameInfo, pos)));
+        steps.push_back(release(variable(parts, partsType, pos)));
+        steps.push_back(release(variable(frameName, frameType, pos)));
 
         std::vector<StmtPtr> finish;
         finish.push_back(assign(plan.counter, counter(limit, pos)));

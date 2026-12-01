@@ -21,6 +21,7 @@ private:
 
     void emitFunction(const Function& function);
     void emitStatements(const Function& function, const std::vector<StmtPtr>& statements);
+    void emitNewSlots(const Function& function, const Expr& call, int depth);
     void emitStatement(const Function& function, const Stmt& statement);
     void emitExpression(const Function& function, const Expr& expression, int depth = 0);
     void emitTruthyTest(ValueType type, const std::string& falseLabel);
@@ -86,7 +87,7 @@ private:
     std::ostringstream code_;
     std::ostringstream data_;
     std::unordered_map<std::string, std::string> stringLabels_;
-    std::unordered_map<std::string, std::vector<ValueType>> functionParameterTypes_;
+    std::unordered_map<std::string, std::vector<Type>> functionParameterTypes_;
     std::unordered_map<std::string, StructDef> structsByName_;
     std::unordered_set<std::string> functionNames_;
     bool processModuleActive_ = false;

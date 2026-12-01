@@ -68,8 +68,8 @@ workers than CPU cores automatically.
 
 ## What exists
 
-Integers, floats, strings, arrays, maps, structs, functions with up to 32
-parameters, program-wide constants, bitwise operators and compound
+Integers, floats, strings, arrays, maps and structs that can hold each other,
+functions with up to 32 parameters, program-wide constants, bitwise operators and compound
 assignment, `match`, parallel `together` loops, file and console I/O (buffered like C stdio), string
 helpers, math, memory access, `#use` for splitting a program across files,
 an optional `process` module for Windows and Linux, and a `draw` module for

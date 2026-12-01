@@ -3,6 +3,13 @@
 #include <utility>
 
 namespace kith {
+namespace {
+bool isMapMethod(const std::string& method) {
+    return method == ".has" || method == ".get" || method == ".remove" ||
+        method == ".keys" || method == ".values";
+}
+}
+
 Parser::Parser(std::string file, std::string source, Diagnostics& diagnostics,
                int baseLine, int baseColumn)
     : file_(std::move(file)), diagnostics_(diagnostics) {
@@ -789,6 +796,14 @@ ExprPtr Parser::parseUnary() {
     return parsePrimary();
 }
 
+void Parser::parseArguments(Expr& call) {
+    if (!check(TokenKind::RightParen)) {
+        do { call.arguments.push_back(parseExpression()); }
+        while (match(TokenKind::Comma));
+    }
+    consume(TokenKind::RightParen, "Expected ) after call arguments.");
+}
+
 ExprPtr Parser::parsePrimary() {
     if (match(TokenKind::Integer)) {
         auto expression = std::make_unique<Expr>();
@@ -830,16 +845,10 @@ ExprPtr Parser::parsePrimary() {
         if (match(TokenKind::LeftParen)) {
             expression->kind = Expr::Kind::Call;
             expression->text = std::move(name);
-            if (!check(TokenKind::RightParen)) {
-                do { expression->arguments.push_back(parseExpression()); }
-                while (match(TokenKind::Comma));
-            }
-            consume(TokenKind::RightParen, "Expected ) after call arguments.");
+            parseArguments(*expression);
             const std::string method = expression->text.substr(
                 std::min(expression->text.size(), first.text.size()));
-            const bool mapMethod = method == ".has" || method == ".get" || method == ".remove" ||
-                method == ".keys" || method == ".values";
-            if (mapMethod && first.text != "string" && first.text != "file" &&
+            if (isMapMethod(method) && first.text != "string" && first.text != "file" &&
                 first.text != "env" && first.text != "map") {
                 expression->text = "map" + method;
                 expression->arguments.insert(expression->arguments.begin(),
@@ -881,6 +890,16 @@ ExprPtr Parser::parsePrimary() {
     while (true) {
         if (match(TokenKind::Dot)) {
             const Token member = consumeName("Expected a name after dot.");
+            if (isMapMethod("." + member.text) && match(TokenKind::LeftParen)) {
+                auto call = std::make_unique<Expr>();
+                call->kind = Expr::Kind::Call;
+                call->pos = member.pos;
+                call->text = "map." + member.text;
+                call->arguments.push_back(std::move(expression));
+                parseArguments(*call);
+                expression = std::move(call);
+                continue;
+            }
             auto access = std::make_unique<Expr>();
             access->kind = Expr::Kind::Member;
             access->pos = member.pos;

@@ -151,8 +151,10 @@ func _kith_map_from(keys, values, kind) {
     map = int(memory.allocate(40))
     memory.clear(map, 40)
     count = memory.read(keys)
-    for i = 1 to count + 1 {
-        _kith_map_put(map, memory.read(keys + i * 8), kind, memory.read(values + i * 8))
+    key_items = memory.read(keys + 8)
+    value_items = memory.read(values + 8)
+    for i = 0 to count {
+        _kith_map_put(map, memory.read(key_items + i * 8), kind, memory.read(value_items + i * 8))
     }
     memory.free(keys)
     memory.free(values)
@@ -231,7 +233,7 @@ ExprPtr integer(std::int64_t value, const SourcePos& pos) {
     return expression;
 }
 
-ExprPtr call(const char* name, ValueType type, const SourcePos& pos) {
+ExprPtr call(const char* name, const Type& type, const SourcePos& pos) {
     auto expression = std::make_unique<Expr>();
     expression->kind = Expr::Kind::Call;
     expression->text = name;
@@ -240,7 +242,7 @@ ExprPtr call(const char* name, ValueType type, const SourcePos& pos) {
     return expression;
 }
 
-ExprPtr wrapped(const char* name, ValueType type, ExprPtr value) {
+ExprPtr wrapped(const char* name, const Type& type, ExprPtr value) {
     auto result = call(name, type, value->pos);
     result->arguments.push_back(std::move(value));
     return result;
@@ -270,9 +272,8 @@ ExprPtr literal(Expr& source) {
         auto list = std::make_unique<Expr>();
         list->kind = Expr::Kind::ArrayLiteral;
         list->type = ValueType::Array;
+        list->type.element = first == 1 ? source.type.element : source.type.key;
         list->pos = source.pos;
-        list->elementType = first == 1 ? source.elementType
-            : text ? ValueType::String : ValueType::Integer;
         for (std::size_t i = first; i < source.arguments.size(); i += 2)
             list->arguments.push_back(std::move(source.arguments[i]));
         result->arguments.push_back(std::move(list));
@@ -292,7 +293,7 @@ void lower(ExprPtr& expression) {
     for (auto& argument : expression->arguments) lower(argument);
     for (auto& part : expression->stringParts) lower(part.expression);
 
-    const ValueType type = expression->type;
+    const Type type = expression->type;
     auto& arguments = expression->arguments;
     if (expression->kind == Expr::Kind::Index && expression->left->type == ValueType::Map) {
         auto place = std::make_unique<Expr>();
@@ -331,7 +332,7 @@ void lower(Stmt& statement) {
     if (put) {
         lower(statement.target->left);
         lower(statement.target->right);
-        const ValueType stored = statement.target->left->elementType;
+        const ValueType stored = statement.target->left->type.elementType();
         auto result = access("_kith_map_put", std::move(statement.target->left),
                              std::move(statement.target->right));
         result->arguments.push_back(bits(std::move(statement.expression), stored));
@@ -344,8 +345,8 @@ void lower(Stmt& statement) {
     for (auto& branch : statement.branches) lower(branch.condition);
 }
 
-void hideMap(ValueType& type) {
-    if (type == ValueType::Map) type = ValueType::Array;
+void hideMap(Type& type) {
+    if (type == ValueType::Map) type.kind = ValueType::Array;
 }
 }
 
@@ -353,7 +354,10 @@ void addMapRuntime(Program& program, Diagnostics& diagnostics) {
     bool used = false;
     for (const auto& function : program.functions)
         visitAllExpressions(function.body, [&](const Expr& expression) {
-            used = used || expression.text.rfind("map.", 0) == 0;
+            const bool textKey = expression.kind == Expr::Kind::Index &&
+                expression.right->kind == Expr::Kind::String;
+            used = used || textKey || (expression.kind == Expr::Kind::Call &&
+                                       expression.text.rfind("map.", 0) == 0);
         });
     if (!used) return;
     Parser parser("<map>", kMapRuntime, diagnostics);
@@ -362,10 +366,11 @@ void addMapRuntime(Program& program, Diagnostics& diagnostics) {
 }
 
 void lowerMaps(Program& program) {
-    for (auto& function : program.functions) {
+    for (auto& function : program.functions)
         visitStatements(function.body, [](const Stmt& statement) {
             lower(const_cast<Stmt&>(statement));
         });
+    for (auto& function : program.functions) {
         visitAllExpressions(function.body, [](const Expr& expression) {
             hideMap(const_cast<Expr&>(expression).type);
         });

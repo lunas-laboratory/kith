@@ -1,6 +1,7 @@
 #include "llvm_emitter.hpp"
 
 #include "../core/target.hpp"
+#include "../frontend/ast_walk.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -55,7 +56,7 @@ std::string LlvmEmitter::emit(const Program& program) {
     for (const auto& function : program.functions) {
         functionParameterTypes_[function.name] = function.parameterTypes;
         functionReturnTypes_[function.name] =
-            function.name == "main" ? ValueType::Integer : function.returnType;
+            function.name == "main" ? ValueType::Integer : function.returnType.kind;
         functionNames_.insert(function.name);
     }
     if (drawModuleActive_ && portableTarget()) {
@@ -456,7 +457,14 @@ std::string LlvmEmitter::emit(const Program& program) {
         : "  call void @ExitProcess(i32 %exit.code)\n");
     out << "  unreachable\n"
         << "}\n\n"
-        << functions_.str();
+        << functions_.str()
+        << "!0 = !{!\"kith\"}\n"
+        << "!1 = !{!\"list header\", !0, i64 0}\n"
+        << "!2 = !{!1, !1, i64 0}\n"
+        << "!3 = !{!\"list item\", !0, i64 0}\n"
+        << "!4 = !{!3, !3, i64 0}\n"
+        << "!5 = !{!\"struct field\", !0, i64 0}\n"
+        << "!6 = !{!5, !5, i64 0}\n";
     return out.str();
 }
 
@@ -561,7 +569,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
     for (std::size_t i = 0; i < function.slotNames.size(); ++i) {
         if (i < function.slotGlobal.size() && function.slotGlobal[i]) continue;
         const ValueType slotType = i < function.slotTypes.size()
-            ? function.slotTypes[i] : ValueType::Integer;
+            ? function.slotTypes[i].kind : ValueType::Integer;
         allocas_ << "  %slot." << i << " = alloca " << llvmType(slotType) << ", align 8\n";
     }
 
@@ -569,7 +577,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
         const auto slot = function.slots.find(function.parameters[i]);
         if (slot == function.slots.end()) continue;
         const ValueType type = i < function.parameterTypes.size()
-            ? function.parameterTypes[i] : ValueType::Integer;
+            ? function.parameterTypes[i].kind : ValueType::Integer;
         body_ << "  store " << llvmType(type) << " %arg" << i
               << ", ptr " << slotPointer(slot->second) << ", align 8\n";
     }
@@ -592,7 +600,7 @@ void LlvmEmitter::emitFunction(const Function& function) {
         emitStatements(function.body);
         if (!terminated_) {
             const ValueType type = function.name == "main"
-                ? ValueType::Integer : function.returnType;
+                ? ValueType::Integer : function.returnType.kind;
             const std::string zero = type == ValueType::Float ? "0.000000e+00"
                 : (type == ValueType::Pointer || type == ValueType::String ||
                    type == ValueType::Array || type == ValueType::Struct ? "null" : "0");
@@ -603,17 +611,29 @@ void LlvmEmitter::emitFunction(const Function& function) {
 
     std::ostringstream signature;
     const ValueType returnType = function.name == "main"
-        ? ValueType::Integer : function.returnType;
+        ? ValueType::Integer : function.returnType.kind;
     signature << "define internal " << llvmType(returnType) << " "
               << functionSymbol(function.name) << "(";
     for (std::size_t i = 0; i < function.parameters.size(); ++i) {
         if (i) signature << ", ";
         const ValueType type = i < function.parameterTypes.size()
-            ? function.parameterTypes[i] : ValueType::Integer;
+            ? function.parameterTypes[i].kind : ValueType::Integer;
         signature << llvmType(type) << " %arg" << i;
     }
     signature << ") nounwind {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
     functions_ << signature.str();
+}
+
+std::string LlvmEmitter::listSlot(const Value& list, const Value& index) {
+    const std::string itemsSlot = newValue();
+    const std::string items = newValue();
+    const std::string slot = newValue();
+    body_ << "  " << itemsSlot << " = getelementptr inbounds i64, ptr " << list.operand
+          << ", i64 1\n"
+          << "  " << items << " = load ptr, ptr " << itemsSlot << ", align 8, !tbaa !2\n"
+          << "  " << slot << " = getelementptr inbounds i64, ptr " << items << ", i64 "
+          << index.operand << "\n";
+    return slot;
 }
 
 void LlvmEmitter::emitStatements(const std::vector<StmtPtr>& statements) {
@@ -630,7 +650,7 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
             if (statement.target && statement.target->kind == Expr::Kind::Index) {
                 Value value = emitExpression(*statement.expression);
                 ValueType elementType = statement.target->type == ValueType::Unknown
-                    ? ValueType::Integer : statement.target->type;
+                    ? ValueType::Integer : statement.target->type.kind;
                 value = castValue(value, elementType);
                 std::string bits = value.operand;
                 if (elementType == ValueType::Float) {
@@ -644,18 +664,14 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
                 }
                 Value array = castValue(emitExpression(*statement.target->left), ValueType::Array);
                 Value index = castValue(emitExpression(*statement.target->right), ValueType::Integer);
-                const std::string offset = newValue();
-                const std::string slot = newValue();
-                body_ << "  " << offset << " = add i64 " << index.operand << ", 1\n"
-                      << "  " << slot << " = getelementptr inbounds i64, ptr " << array.operand
-                      << ", i64 " << offset << "\n"
-                      << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                const std::string slot = listSlot(array, index);
+                body_ << "  store i64 " << bits << ", ptr " << slot << ", align 8, !tbaa !4\n";
                 break;
             }
             if (statement.target) {
                 Value value = emitExpression(*statement.expression);
                 ValueType fieldType = statement.target->type == ValueType::Unknown
-                    ? ValueType::Integer : statement.target->type;
+                    ? ValueType::Integer : statement.target->type.kind;
                 value = castValue(value, fieldType);
                 std::string bits = value.operand;
                 if (fieldType == ValueType::Float) {
@@ -673,7 +689,8 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
                 const std::string slot = newValue();
                 body_ << "  " << slot << " = getelementptr inbounds i64, ptr " << base.operand
                       << ", i64 " << fieldIndex << "\n"
-                      << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                      << "  store i64 " << bits << ", ptr " << slot
+                      << ", align 8, !tbaa !6\n";
                 break;
             }
             const auto slot = currentFunction_->slots.find(statement.name);
@@ -683,7 +700,7 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
             }
             const std::size_t index = static_cast<std::size_t>(slot->second);
             const ValueType target = index < currentFunction_->slotTypes.size()
-                ? currentFunction_->slotTypes[index] : ValueType::Integer;
+                ? currentFunction_->slotTypes[index].kind : ValueType::Integer;
             Value value = castValue(emitExpression(*statement.expression), target);
             body_ << "  store " << llvmType(target) << " " << value.operand
                   << ", ptr " << slotPointer(slot->second) << ", align 8\n";
@@ -694,7 +711,7 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
             break;
         case Stmt::Kind::Return: {
             const ValueType returnType = currentFunction_->name == "main"
-                ? ValueType::Integer : currentFunction_->returnType;
+                ? ValueType::Integer : currentFunction_->returnType.kind;
             Value value = statement.expression
                 ? castValue(emitExpression(*statement.expression), returnType)
                 : Value{returnType == ValueType::Float ? "0.000000e+00"
@@ -904,7 +921,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             }
             const std::size_t index = static_cast<std::size_t>(found->second);
             const ValueType type = index < currentFunction_->slotTypes.size()
-                ? currentFunction_->slotTypes[index] : ValueType::Integer;
+                ? currentFunction_->slotTypes[index].kind : ValueType::Integer;
             const std::string value = newValue();
             body_ << "  " << value << " = load " << llvmType(type)
                   << ", ptr " << slotPointer(found->second) << ", align 8\n";
@@ -1131,13 +1148,9 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
         case Expr::Kind::Index: {
             Value array = castValue(emitExpression(*expression.left), ValueType::Array);
             Value index = castValue(emitExpression(*expression.right), ValueType::Integer);
-            const std::string offset = newValue();
-            const std::string slot = newValue();
+            const std::string slot = listSlot(array, index);
             const std::string bits = newValue();
-            body_ << "  " << offset << " = add i64 " << index.operand << ", 1\n"
-                  << "  " << slot << " = getelementptr inbounds i64, ptr " << array.operand
-                  << ", i64 " << offset << "\n"
-                  << "  " << bits << " = load i64, ptr " << slot << ", align 8\n";
+            body_ << "  " << bits << " = load i64, ptr " << slot << ", align 8, !tbaa !4\n";
             if (expression.type == ValueType::Float) {
                 const std::string value = newValue();
                 body_ << "  " << value << " = bitcast i64 " << bits << " to double\n";
@@ -1151,17 +1164,13 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
         }
         case Expr::Kind::ArrayLiteral: {
             const int count = static_cast<int>(expression.arguments.size());
-            const std::string bytes = std::to_string((count + 1) * 8);
-            const std::string heap = newValue();
             const std::string base = newValue();
-            body_ << "  " << heap << " = call ptr @GetProcessHeap()\n"
-                  << "  " << base << " = call ptr @HeapAlloc(ptr " << heap
-                  << ", i32 8, i64 " << bytes << ")\n"
-                  << "  store i64 " << count << ", ptr " << base << ", align 8\n";
+            body_ << "  " << base << " = call ptr @kith_array_make(i64 " << count
+                  << ", i32 0)\n";
             for (int i = 0; i < count; ++i) {
                 Value element = emitExpression(*expression.arguments[static_cast<std::size_t>(i)]);
                 std::string bits = element.operand;
-                if (expression.elementType == ValueType::Float) {
+                if (expression.type.elementType() == ValueType::Float) {
                     element = castValue(element, ValueType::Float);
                     bits = newValue();
                     body_ << "  " << bits << " = bitcast double " << element.operand << " to i64\n";
@@ -1176,8 +1185,8 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 }
                 const std::string slot = newValue();
                 body_ << "  " << slot << " = getelementptr inbounds i64, ptr " << base
-                      << ", i64 " << (i + 1) << "\n"
-                      << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                      << ", i64 " << (i + 3) << "\n"
+                      << "  store i64 " << bits << ", ptr " << slot << ", align 8, !tbaa !4\n";
             }
             return {base, ValueType::Array};
         }
@@ -1193,7 +1202,8 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 }
                 Value array = castValue(emitExpression(*expression.left), ValueType::Array);
                 const std::string length = newValue();
-                body_ << "  " << length << " = load i64, ptr " << array.operand << ", align 8\n";
+                body_ << "  " << length << " = load i64, ptr " << array.operand
+                      << ", align 8, !tbaa !2\n";
                 return {length, ValueType::Integer};
             }
             if (expression.left->type == ValueType::Struct && expression.fieldIndex >= 0) {
@@ -1202,7 +1212,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 const std::string bits = newValue();
                 body_ << "  " << slot << " = getelementptr inbounds i64, ptr " << base.operand
                       << ", i64 " << expression.fieldIndex << "\n"
-                      << "  " << bits << " = load i64, ptr " << slot << ", align 8\n";
+                      << "  " << bits << " = load i64, ptr " << slot << ", align 8, !tbaa !6\n";
                 if (expression.type == ValueType::Float) {
                     const std::string value = newValue();
                     body_ << "  " << value << " = bitcast i64 " << bits << " to double\n";
@@ -1250,16 +1260,19 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     const std::string slot = newValue();
                     body_ << "  " << slot << " = getelementptr inbounds i64, ptr " << base
                           << ", i64 " << i << "\n"
-                          << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                          << "  store i64 " << bits << ", ptr " << slot
+                          << ", align 8, !tbaa !6\n";
                 }
                 return {base, ValueType::Struct};
             }
             if (name == "array") {
                 Value length = castValue(emitExpression(*expression.arguments.front()), ValueType::Integer);
                 std::string fillBits = "0";
-                if (expression.arguments.size() >= 2) {
+                const bool newSlots = expression.arguments.size() >= 2 &&
+                    makesNewContainer(*expression.arguments[1]);
+                if (expression.arguments.size() >= 2 && !newSlots) {
                     Value fill = emitExpression(*expression.arguments[1]);
-                    if (expression.elementType == ValueType::Float || fill.type == ValueType::Float) {
+                    if (expression.type.elementType() == ValueType::Float || fill.type == ValueType::Float) {
                         fill = castValue(fill, ValueType::Float);
                         fillBits = newValue();
                         body_ << "  " << fillBits << " = bitcast double " << fill.operand
@@ -1273,19 +1286,12 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 }
                 const std::string clamped = newValue();
                 const std::string negative = newValue();
-                const std::string bytes = newValue();
-                const std::string total = newValue();
-                const std::string heap = newValue();
                 const std::string base = newValue();
                 body_ << "  " << negative << " = icmp slt i64 " << length.operand << ", 0\n"
                       << "  " << clamped << " = select i1 " << negative << ", i64 0, i64 "
                       << length.operand << "\n"
-                      << "  " << bytes << " = mul i64 " << clamped << ", 8\n"
-                      << "  " << total << " = add i64 " << bytes << ", 8\n"
-                      << "  " << heap << " = call ptr @GetProcessHeap()\n"
-                      << "  " << base << " = call ptr @HeapAlloc(ptr " << heap
-                      << ", i32 8, i64 " << total << ")\n"
-                      << "  store i64 " << clamped << ", ptr " << base << ", align 8\n";
+                      << "  " << base << " = call ptr @kith_array_make(i64 " << clamped
+                      << ", i32 " << (expression.arguments.size() >= 2 ? 0 : 8) << ")\n";
                 if (expression.arguments.size() >= 2) {
                     const std::string loop = newLabel("array.fill");
                     const std::string bodyLabel = newLabel("array.fill.body");
@@ -1304,13 +1310,17 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     terminated_ = true;
                     body_ << bodyLabel << ":\n";
                     terminated_ = false;
+                    if (newSlots)
+                        fillBits = castValue(emitExpression(*expression.arguments[1]),
+                                             ValueType::Integer).operand;
                     const std::string offset = newValue();
                     const std::string slot = newValue();
                     const std::string next = newValue();
-                    body_ << "  " << offset << " = add i64 " << i << ", 1\n"
+                    body_ << "  " << offset << " = add i64 " << i << ", 3\n"
                           << "  " << slot << " = getelementptr inbounds i64, ptr " << base
                           << ", i64 " << offset << "\n"
-                          << "  store i64 " << fillBits << ", ptr " << slot << ", align 8\n"
+                          << "  store i64 " << fillBits << ", ptr " << slot
+                          << ", align 8, !tbaa !4\n"
                           << "  " << next << " = add i64 " << i << ", 1\n"
                           << "  store i64 " << next << ", ptr " << counter << ", align 8\n";
                     branchTo(loop);
@@ -1324,14 +1334,11 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 expression.arguments.front()->type == ValueType::Array) {
                 Value array = castValue(emitExpression(*expression.arguments[0]), ValueType::Array);
                 Value index = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
-                const std::string offset = newValue();
-                const std::string slot = newValue();
-                body_ << "  " << offset << " = add i64 " << index.operand << ", 1\n"
-                      << "  " << slot << " = getelementptr inbounds i64, ptr " << array.operand
-                      << ", i64 " << offset << "\n";
+                const std::string slot = listSlot(array, index);
                 if (name == "read") {
                     const std::string bits = newValue();
-                    body_ << "  " << bits << " = load i64, ptr " << slot << ", align 8\n";
+                    body_ << "  " << bits << " = load i64, ptr " << slot
+                          << ", align 8, !tbaa !4\n";
                     if (expression.type == ValueType::Float) {
                         const std::string value = newValue();
                         body_ << "  " << value << " = bitcast i64 " << bits << " to double\n";
@@ -1344,13 +1351,14 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     return {bits, ValueType::Integer};
                 }
                 Value value = emitExpression(*expression.arguments[2]);
-                const ValueType elementType = expression.arguments.front()->elementType;
+                const ValueType elementType = expression.arguments.front()->type.elementType();
                 std::string bits = value.operand;
                 if (elementType == ValueType::Float) {
                     value = castValue(value, ValueType::Float);
                     bits = newValue();
                     body_ << "  " << bits << " = bitcast double " << value.operand << " to i64\n";
-                    body_ << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                    body_ << "  store i64 " << bits << ", ptr " << slot
+                          << ", align 8, !tbaa !4\n";
                     return {value.operand, ValueType::Float};
                 }
                 if (value.type == ValueType::String || value.type == ValueType::Pointer ||
@@ -1360,14 +1368,14 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                     value = castValue(value, ValueType::Integer);
                     bits = value.operand;
                 }
-                body_ << "  store i64 " << bits << ", ptr " << slot << ", align 8\n";
+                body_ << "  store i64 " << bits << ", ptr " << slot << ", align 8, !tbaa !4\n";
                 return {bits, ValueType::Integer};
             }
             if (name == "array.push" || name == "array.pop") {
                 Value array = castValue(emitExpression(*expression.arguments[0]), ValueType::Array);
                 if (name == "array.push") {
                     Value value = emitExpression(*expression.arguments[1]);
-                    const ValueType elementType = expression.arguments.front()->elementType;
+                    const ValueType elementType = expression.arguments.front()->type.elementType();
                     std::string bits = value.operand;
                     if (elementType == ValueType::Float || value.type == ValueType::Float) {
                         value = castValue(value, ValueType::Float);
@@ -1856,7 +1864,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             if (name == "_kith.bits" || name == "_kith.value") {
                 Value value = emitExpression(*expression.arguments[0]);
                 const bool toBits = name == "_kith.bits";
-                if ((toBits ? value.type : expression.type) != ValueType::Float)
+                if ((toBits ? value.type : expression.type.kind) != ValueType::Float)
                     return castValue(value, expression.type);
                 const std::string result = newValue();
                 body_ << "  " << result << (toBits ? " = bitcast double " : " = bitcast i64 ")
@@ -2062,6 +2070,13 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                       << ", i32 0, ptr " << pointer.operand << ", i64 " << bytes.operand << ")\n";
                 return {resized, ValueType::Pointer};
             }
+            if (name == "memory.free" &&
+                expression.arguments.front()->type == ValueType::Array) {
+                Value list = castValue(emitExpression(*expression.arguments.front()),
+                                       ValueType::Array);
+                body_ << "  call void @kith_array_free(ptr " << list.operand << ")\n";
+                return {"0", ValueType::Integer};
+            }
             if (name == "memory.free") {
                 Value pointer = castValue(emitExpression(*expression.arguments.front()), ValueType::Pointer);
                 const std::string heap = newValue();
@@ -2202,7 +2217,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             for (std::size_t i = 0; i < expression.arguments.size(); ++i) {
                 Value argument = emitExpression(*expression.arguments[i]);
                 const ValueType target = params != functionParameterTypes_.end() &&
-                    i < params->second.size() ? params->second[i] : argument.type;
+                    i < params->second.size() ? params->second[i].kind : argument.type;
                 args.push_back(castValue(argument, target));
             }
             const ValueType resultType = returnFound->second;
@@ -2967,9 +2982,7 @@ count:
 sized:
   %released = call i32 @CloseHandle(ptr %snapshot)
   %heap = call ptr @GetProcessHeap()
-  %slots = add i64 %total, 1
-  %bytes = shl i64 %slots, 3
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %total, i32 0)
   %null.out = icmp eq ptr %out, null
   br i1 %null.out, label %fail, label %second
 second:
@@ -2998,7 +3011,7 @@ copy:
   call void @kith_memcpy(ptr %buf, ptr %name, i64 %nlen)
   %nnul = getelementptr inbounds i8, ptr %buf, i64 %nlen
   store i8 0, ptr %nnul, align 1
-  %sloti = add i64 %slot, 1
+  %sloti = add i64 %slot, 3
   %dest = getelementptr i64, ptr %out, i64 %sloti
   %bufint = ptrtoint ptr %buf to i64
   store i64 %bufint, ptr %dest, align 8
@@ -3025,8 +3038,7 @@ close.blank:
   %rel0 = call i32 @CloseHandle(ptr %snapshot)
   br label %blank
 blank:
-  %heapb = call ptr @GetProcessHeap()
-  %bare = call ptr @HeapAlloc(ptr %heapb, i32 8, i64 8)
+  %bare = call ptr @kith_array_make(i64 0, i32 0)
   %bare.null = icmp eq ptr %bare, null
   br i1 %bare.null, label %fail, label %zero
 zero:
@@ -3908,10 +3920,8 @@ bump:
   br label %sized
 sized:
   %total = phi i64 [ %n, %trail ], [ %total.b, %bump ]
-  %slots = add i64 %total, 1
-  %bytes = shl i64 %slots, 3
   %heap = call ptr @GetProcessHeap()
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %total, i32 0)
   %null.out = icmp eq ptr %out, null
   br i1 %null.out, label %fail, label %fill.setup
 fill.setup:
@@ -3960,7 +3970,7 @@ store:
   call void @kith_memcpy(ptr %buf, ptr %csrc, i64 %seglen.f)
   %nnul = getelementptr inbounds i8, ptr %buf, i64 %seglen.f
   store i8 0, ptr %nnul, align 1
-  %sloti = add i64 %slot, 1
+  %sloti = add i64 %slot, 3
   %dest = getelementptr i64, ptr %out, i64 %sloti
   %bufint = ptrtoint ptr %buf to i64
   store i64 %bufint, ptr %dest, align 8
@@ -3986,8 +3996,7 @@ partial:
 fin:
   ret ptr %out
 blank:
-  %heapb = call ptr @GetProcessHeap()
-  %bare = call ptr @HeapAlloc(ptr %heapb, i32 8, i64 8)
+  %bare = call ptr @kith_array_make(i64 0, i32 0)
   %bare.null = icmp eq ptr %bare, null
   br i1 %bare.null, label %fail, label %zero
 zero:
@@ -4424,9 +4433,7 @@ entry:
   %noSep = icmp eq i64 %sepLen, 0
   br i1 %noSep, label %bytes, label %scan
 bytes:
-  %bcount = add i64 %textLen, 1
-  %bbytes = shl i64 %bcount, 3
-  %barray = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bbytes)
+  %barray = call ptr @kith_array_make(i64 %textLen, i32 0)
   %barray.null = icmp eq ptr %barray, null
   br i1 %barray.null, label %fail, label %bstore
 bstore:
@@ -4447,7 +4454,7 @@ bcopy:
   %bnul = getelementptr inbounds i8, ptr %bbuf, i64 1
   store i8 0, ptr %bnul, align 1
   %bint = ptrtoint ptr %bbuf to i64
-  %bi.1 = add i64 %bi, 1
+  %bi.1 = add i64 %bi, 3
   %bslot = getelementptr inbounds i64, ptr %barray, i64 %bi.1
   store i64 %bint, ptr %bslot, align 8
   %bi.next = add i64 %bi, 1
@@ -4488,9 +4495,7 @@ cmiss:
 )LLVM" R"LLVM(
 sized:
   %pieces = add i64 %occ, 1
-  %pcount = add i64 %pieces, 1
-  %pbytes = shl i64 %pcount, 3
-  %array = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %pbytes)
+  %array = call ptr @kith_array_make(i64 %pieces, i32 0)
   %array.null = icmp eq ptr %array, null
   br i1 %array.null, label %fail, label %fstore
 fstore:
@@ -4539,7 +4544,7 @@ pcopy:
   %pnul = getelementptr inbounds i8, ptr %pbuf, i64 %plen
   store i8 0, ptr %pnul, align 1
   %pint = ptrtoint ptr %pbuf to i64
-  %pslot.i = add i64 %fslot, 1
+  %pslot.i = add i64 %fslot, 3
   %pslot = getelementptr inbounds i64, ptr %array, i64 %pslot.i
   store i64 %pint, ptr %pslot, align 8
   %fslot.next = add i64 %fslot, 1
@@ -4558,6 +4563,8 @@ entry:
   %empty = icmp eq i64 %count, 0
   br i1 %empty, label %blank, label %seplen
 seplen:
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8
   %sepLen32 = call i32 @lstrlenA(ptr %sep)
   %sepLen = zext i32 %sepLen32 to i64
   br label %tloop
@@ -4567,8 +4574,7 @@ tloop:
   %tdone = icmp eq i64 %ti, %count
   br i1 %tdone, label %alloc, label %tsize
 tsize:
-  %ti.1 = add i64 %ti, 1
-  %tslot = getelementptr inbounds i64, ptr %array, i64 %ti.1
+  %tslot = getelementptr inbounds i64, ptr %items, i64 %ti
   %teint = load i64, ptr %tslot, align 8
   %teptr = inttoptr i64 %teint to ptr
   %telen32 = call i32 @lstrlenA(ptr %teptr)
@@ -4590,8 +4596,7 @@ floop:
   %fdone = icmp eq i64 %fi, %count
   br i1 %fdone, label %fin, label %felem
 felem:
-  %fi.1 = add i64 %fi, 1
-  %fslot = getelementptr inbounds i64, ptr %array, i64 %fi.1
+  %fslot = getelementptr inbounds i64, ptr %items, i64 %fi
   %feint = load i64, ptr %fslot, align 8
   %feptr = inttoptr i64 %feint to ptr
   %felen32 = call i32 @lstrlenA(ptr %feptr)
@@ -5303,23 +5308,113 @@ done:
   ret void
 }
 )LLVM" R"LLVM(
-define internal ptr @kith_array_push(ptr %array, i64 %value) {
+define internal ptr @kith_array_make(i64 %count, i32 %zeroed) {
 entry:
   %heap = call ptr @GetProcessHeap()
-  %len = load i64, ptr %array, align 8
-  %grown = add i64 %len, 1
-  %count = add i64 %grown, 1
-  %bytes = shl i64 %count, 3
-  %fresh = call ptr @HeapReAlloc(ptr %heap, i32 0, ptr %array, i64 %bytes)
-  %failed = icmp eq ptr %fresh, null
-  br i1 %failed, label %fail, label %store
+  %words = add i64 %count, 3
+  %bytes = shl i64 %words, 3
+  %array = call ptr @HeapAlloc(ptr %heap, i32 %zeroed, i64 %bytes)
+  %failed = icmp eq ptr %array, null
+  br i1 %failed, label %done, label %fill
+fill:
+  store i64 %count, ptr %array, align 8, !tbaa !2
+  %items = getelementptr inbounds i64, ptr %array, i64 3
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  store ptr %items, ptr %items.slot, align 8, !tbaa !2
+  %room.slot = getelementptr inbounds i64, ptr %array, i64 2
+  store i64 %count, ptr %room.slot, align 8, !tbaa !2
+  br label %done
+done:
+  ret ptr %array
+}
+
+define internal ptr @kith_array_grow(ptr %array, i64 %needed) noinline {
+entry:
+  %heap = call ptr @GetProcessHeap()
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8, !tbaa !2
+  %room.slot = getelementptr inbounds i64, ptr %array, i64 2
+  %room = load i64, ptr %room.slot, align 8, !tbaa !2
+  %double = shl i64 %room, 1
+  %roomy = add i64 %double, 4
+  %enough = icmp uge i64 %roomy, %needed
+  %next = select i1 %enough, i64 %roomy, i64 %needed
+  %bytes = shl i64 %next, 3
+  %own = getelementptr inbounds i64, ptr %array, i64 3
+  %inside = icmp eq ptr %items, %own
+  br i1 %inside, label %move, label %extend
+move:
+  %moved = call ptr @HeapAlloc(ptr %heap, i32 0, i64 %bytes)
+  %move.failed = icmp eq ptr %moved, null
+  br i1 %move.failed, label %fail, label %copy
+copy:
+  %count = load i64, ptr %array, align 8, !tbaa !2
+  %used = shl i64 %count, 3
+  call void @kith_memcpy(ptr %moved, ptr %items, i64 %used)
+  br label %store
+extend:
+  %extended = call ptr @HeapReAlloc(ptr %heap, i32 0, ptr %items, i64 %bytes)
+  %extend.failed = icmp eq ptr %extended, null
+  br i1 %extend.failed, label %fail, label %store
 store:
-  store i64 %grown, ptr %fresh, align 8
-  %slot = getelementptr inbounds i64, ptr %fresh, i64 %grown
-  store i64 %value, ptr %slot, align 8
+  %fresh = phi ptr [ %moved, %copy ], [ %extended, %extend ]
+  store ptr %fresh, ptr %items.slot, align 8, !tbaa !2
+  store i64 %next, ptr %room.slot, align 8, !tbaa !2
   ret ptr %fresh
 fail:
   ret ptr null
+}
+
+define internal ptr @kith_array_reserve(ptr %array, i64 %needed) {
+entry:
+  %room.slot = getelementptr inbounds i64, ptr %array, i64 2
+  %room = load i64, ptr %room.slot, align 8, !tbaa !2
+  %fits = icmp uge i64 %room, %needed
+  br i1 %fits, label %ready, label %grow
+ready:
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8, !tbaa !2
+  ret ptr %items
+grow:
+  %grown = call ptr @kith_array_grow(ptr %array, i64 %needed)
+  ret ptr %grown
+}
+
+define internal ptr @kith_array_push(ptr %array, i64 %value) {
+entry:
+  %count = load i64, ptr %array, align 8, !tbaa !2
+  %next = add i64 %count, 1
+  %items = call ptr @kith_array_reserve(ptr %array, i64 %next)
+  %failed = icmp eq ptr %items, null
+  br i1 %failed, label %fail, label %store
+store:
+  %slot = getelementptr inbounds i64, ptr %items, i64 %count
+  store i64 %value, ptr %slot, align 8, !tbaa !4
+  store i64 %next, ptr %array, align 8, !tbaa !2
+  ret ptr %array
+fail:
+  ret ptr null
+}
+
+define internal void @kith_array_free(ptr %array) {
+entry:
+  %heap = call ptr @GetProcessHeap()
+  %missing = icmp eq ptr %array, null
+  br i1 %missing, label %done, label %look
+look:
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8
+  %own = getelementptr inbounds i64, ptr %array, i64 3
+  %inside = icmp eq ptr %items, %own
+  br i1 %inside, label %header, label %outside
+outside:
+  %ignored.items = call i32 @HeapFree(ptr %heap, i32 0, ptr %items)
+  br label %header
+header:
+  %ignored = call i32 @HeapFree(ptr %heap, i32 0, ptr %array)
+  br label %done
+done:
+  ret void
 }
 
 define internal i64 @kith_array_pop(ptr %array, i64 %kind) {
@@ -5329,9 +5424,11 @@ entry:
   br i1 %empty, label %blank, label %take
 take:
   %next = sub i64 %len, 1
-  store i64 %next, ptr %array, align 8
-  %slot = getelementptr inbounds i64, ptr %array, i64 %len
-  %bits = load i64, ptr %slot, align 8
+  store i64 %next, ptr %array, align 8, !tbaa !2
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8, !tbaa !2
+  %slot = getelementptr inbounds i64, ptr %items, i64 %next
+  %bits = load i64, ptr %slot, align 8, !tbaa !4
   ret i64 %bits
 blank:
   %wantstr = icmp ne i64 %kind, 0
@@ -5345,23 +5442,20 @@ zero:
 )LLVM" R"LLVM(
 define internal ptr @kith_array_concat(ptr %a, ptr %b) {
 entry:
-  %heap = call ptr @GetProcessHeap()
   %lena = load i64, ptr %a, align 8
   %lenb = load i64, ptr %b, align 8
   %grown = add i64 %lena, %lenb
-  %count = add i64 %grown, 1
-  %bytes = shl i64 %count, 3
-  %fresh = call ptr @HeapReAlloc(ptr %heap, i32 0, ptr %a, i64 %bytes)
-  %failed = icmp eq ptr %fresh, null
+  %items = call ptr @kith_array_reserve(ptr %a, i64 %grown)
+  %failed = icmp eq ptr %items, null
   br i1 %failed, label %fail, label %store
 store:
-  store i64 %grown, ptr %fresh, align 8
-  %first = add i64 %lena, 1
-  %slot = getelementptr inbounds i64, ptr %fresh, i64 %first
-  %src = getelementptr inbounds i64, ptr %b, i64 1
+  %slot = getelementptr inbounds i64, ptr %items, i64 %lena
+  %src.slot = getelementptr inbounds i64, ptr %b, i64 1
+  %src = load ptr, ptr %src.slot, align 8
   %copy = shl i64 %lenb, 3
   call void @kith_memcpy(ptr %slot, ptr %src, i64 %copy)
-  ret ptr %fresh
+  store i64 %grown, ptr %a, align 8
+  ret ptr %a
 fail:
   ret ptr null
 }
@@ -5429,9 +5523,7 @@ next:
   br i1 %ok, label %count, label %done
 done:
   call i32 @FindClose(ptr %h)
-  %slots = add i64 %cnt.next, 1
-  %bytes = shl i64 %slots, 3
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %cnt.next, i32 0)
   %out.null = icmp eq ptr %out, null
   br i1 %out.null, label %fail, label %zero
 zero:
@@ -5467,7 +5559,7 @@ copy:
   call void @kith_memcpy(ptr %buf, ptr %name, i64 %nlen)
   %nnul = getelementptr inbounds i8, ptr %buf, i64 %nlen
   store i8 0, ptr %nnul, align 1
-  %sloti = add i64 %slot, 1
+  %sloti = add i64 %slot, 3
   %dest = getelementptr i64, ptr %out, i64 %sloti
   %bufint = ptrtoint ptr %buf to i64
   store i64 %bufint, ptr %dest, align 8
@@ -5488,7 +5580,7 @@ noclose:
   call i32 @FindClose(ptr %h2)
   br label %fail
 blank:
-  %bare = call ptr @HeapAlloc(ptr %heap, i32 8, i64 8)
+  %bare = call ptr @kith_array_make(i64 0, i32 0)
   %bare.null = icmp eq ptr %bare, null
   br i1 %bare.null, label %fail, label %zeroed
 zeroed:
@@ -5533,7 +5625,6 @@ blank:
 
 define internal ptr @kith_array_slice(ptr %array, i64 %start, i64 %length) {
 entry:
-  %heap = call ptr @GetProcessHeap()
   %count = load i64, ptr %array, align 8
   %neg = icmp slt i64 %start, 0
   %nolead = icmp sle i64 %length, 0
@@ -5545,21 +5636,20 @@ clamp:
   %remain = sub i64 %count, %start
   %toolong = icmp ugt i64 %length, %remain
   %take = select i1 %toolong, i64 %remain, i64 %length
-  %slots = add i64 %take, 1
-  %bytes = shl i64 %slots, 3
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %take, i32 0)
   %out.null = icmp eq ptr %out, null
   br i1 %out.null, label %fail, label %fill
 fill:
   store i64 %take, ptr %out, align 8
   %copy = shl i64 %take, 3
-  %dst = getelementptr inbounds i8, ptr %out, i64 8
-  %first = add i64 %start, 1
-  %src = getelementptr inbounds i64, ptr %array, i64 %first
+  %dst = getelementptr inbounds i64, ptr %out, i64 3
+  %items.slot = getelementptr inbounds i64, ptr %array, i64 1
+  %items = load ptr, ptr %items.slot, align 8
+  %src = getelementptr inbounds i64, ptr %items, i64 %start
   call void @kith_memcpy(ptr %dst, ptr %src, i64 %copy)
   ret ptr %out
 blank:
-  %bare = call ptr @HeapAlloc(ptr %heap, i32 8, i64 8)
+  %bare = call ptr @kith_array_make(i64 0, i32 0)
   %bare.null = icmp eq ptr %bare, null
   br i1 %bare.null, label %fail, label %zero
 zero:
@@ -5770,10 +5860,8 @@ define internal ptr @kith_string_chars(ptr %text) {
 entry:
   %len32 = call i32 @lstrlenA(ptr %text)
   %len = zext i32 %len32 to i64
-  %slots = add i64 %len, 1
-  %bytes = shl i64 %slots, 3
   %heap = call ptr @GetProcessHeap()
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %len, i32 0)
   %null.out = icmp eq ptr %out, null
   br i1 %null.out, label %fail, label %setup
 setup:
@@ -5793,7 +5881,7 @@ copy:
   store i8 %ch, ptr %buf, align 1
   %nnul = getelementptr inbounds i8, ptr %buf, i64 1
   store i8 0, ptr %nnul, align 1
-  %sloti = add i64 %i, 1
+  %sloti = add i64 %i, 3
   %dest = getelementptr i64, ptr %out, i64 %sloti
   %bufint = ptrtoint ptr %buf to i64
   store i64 %bufint, ptr %dest, align 8
@@ -6602,10 +6690,8 @@ bump:
   br label %sized
 sized:
   %total = phi i64 [ %n, %trail ], [ %total.b, %bump ]
-  %slots = add i64 %total, 1
-  %bytes = shl i64 %slots, 3
   %heap = call ptr @GetProcessHeap()
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %bytes)
+  %out = call ptr @kith_array_make(i64 %total, i32 0)
   %null.out = icmp eq ptr %out, null
   br i1 %null.out, label %fail, label %fill.setup
 fill.setup:
@@ -6654,7 +6740,7 @@ store:
   call void @kith_memcpy(ptr %buf, ptr %csrc, i64 %seglen.f)
   %nnul = getelementptr inbounds i8, ptr %buf, i64 %seglen.f
   store i8 0, ptr %nnul, align 1
-  %sloti = add i64 %slot, 1
+  %sloti = add i64 %slot, 3
   %dest = getelementptr i64, ptr %out, i64 %sloti
   %bufint = ptrtoint ptr %buf to i64
   store i64 %bufint, ptr %dest, align 8
@@ -6680,8 +6766,7 @@ partial:
 fin:
   ret ptr %out
 blank:
-  %heapb = call ptr @GetProcessHeap()
-  %bare = call ptr @HeapAlloc(ptr %heapb, i32 8, i64 8)
+  %bare = call ptr @kith_array_make(i64 0, i32 0)
   %bare.null = icmp eq ptr %bare, null
   br i1 %bare.null, label %fail, label %zero
 zero:

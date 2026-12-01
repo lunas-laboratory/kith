@@ -8,7 +8,8 @@ def main():
     runs = int(sys.argv[1])
     checks = kith.Checks()
     sources = [kith.ROOT / "tests" / "ci" / "races.kth",
-               kith.ROOT / "tests" / "cases" / "together.kth"]
+               kith.ROOT / "tests" / "cases" / "together.kth",
+               kith.ROOT / "tests" / "cases" / "nested.kth"]
     for source in sources:
         folder = kith.workspace()
         program, built = kith.build(source, folder / "program", "--emit-ir")

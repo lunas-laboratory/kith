@@ -1,5 +1,6 @@
 #include "together_plan.hpp"
 #include "../frontend/ast_walk.hpp"
+#include "type_rules.hpp"
 
 namespace kith {
 namespace {
@@ -40,12 +41,10 @@ std::string described(const Expr* container) {
 }
 }
 
-VariableInfo variableInfo(const Function& function, const std::string& name) {
+Type variableType(const Function& function, const std::string& name) {
     const auto found = function.slots.find(name);
-    if (found == function.slots.end()) return {};
-    const auto index = static_cast<std::size_t>(found->second);
-    return {function.slotTypes[index], function.slotElementTypes[index],
-            function.slotStructNames[index]};
+    return found == function.slots.end()
+        ? Type(ValueType::Integer) : function.slotTypes[static_cast<std::size_t>(found->second)];
 }
 
 LoopPlanner::LoopPlanner(const Program& program, const EffectTable& effects,
@@ -200,7 +199,7 @@ void LoopPlanner::findGuardedUpdates() {
     for (auto& [key, update] : found) {
         const int sites = static_cast<int>(update.sites.size());
         const Usage& usage = usage_[key];
-        const ValueType type = variableInfo(function_, key).type;
+        const ValueType type = variableType(function_, key);
         bool valid = !mixed.count(key) && usage.reads == sites && usage.writes == sites &&
             (type == ValueType::Integer || type == ValueType::Float || type == ValueType::String);
         for (const auto& follower : update.followers) {
@@ -218,20 +217,20 @@ void LoopPlanner::findGuardedUpdates() {
 bool LoopPlanner::matchMerge(const Stmt& statement, Merge& merge) const {
     const std::string& name = statement.name;
     const Expr& value = *statement.expression;
-    const VariableInfo variable = variableInfo(function_, name);
+    const ValueType variable = variableType(function_, name);
 
     if (value.kind == Expr::Kind::Call && value.arguments.size() == 2) {
         const bool first = isName(*value.arguments[0], name);
         const bool second = isName(*value.arguments[1], name);
-        if (variable.type == ValueType::Array && first && value.text == "array.push") {
+        if (variable == ValueType::Array && first && value.text == "array.push") {
             merge = Merge::Append;
             return true;
         }
-        if (variable.type == ValueType::Array && first && value.text == "array.concat") {
+        if (variable == ValueType::Array && first && value.text == "array.concat") {
             merge = Merge::Append;
             return true;
         }
-        if (variable.type == ValueType::String && first && value.text == "string.concat") {
+        if (variable == ValueType::String && first && value.text == "string.concat") {
             merge = Merge::Text;
             return true;
         }
@@ -242,7 +241,7 @@ bool LoopPlanner::matchMerge(const Stmt& statement, Merge& merge) const {
         return false;
     }
 
-    const bool number = variable.type == ValueType::Integer || variable.type == ValueType::Float;
+    const bool number = isNumber(variable);
     if (value.kind != Expr::Kind::Binary || !number) return false;
     struct Form {
         const char* first;
@@ -447,12 +446,12 @@ void LoopPlanner::checkCalls() {
 void LoopPlanner::checkContentChanges() {
     RootScope scope;
     scope.function = &function_;
-    for (const auto& name : private_) scope.names[name] = 0;
-    for (const auto& variable : plan_.merged) scope.names[variable.name] = 0;
+    for (const auto& name : private_) scope.names[name] = {};
+    for (const auto& variable : plan_.merged) scope.names[variable.name] = {};
     effects_.settleRoots(scope, loop_.body);
 
     for (const auto& change : effects_.contentChanges(scope, loop_.body)) {
-        if (change.roots == 0) continue;
+        if (change.roots.none()) continue;
         const Expr* target = change.assignment ? change.assignment->target.get() : nullptr;
         const bool ownSlot = target && target->kind == Expr::Kind::Index &&
             change.container->type == ValueType::Array &&
@@ -640,18 +639,19 @@ void LoopPlanner::checkSlotExpression(const std::string& list, const Expr& expre
         if (part.expression) checkSlotExpression(list, *part.expression, loops);
 }
 
-bool LoopPlanner::mayHoldLists(const VariableInfo& variable) const {
-    if (variable.type == ValueType::Array)
-        return variable.elementType == ValueType::Array ||
-            variable.elementType == ValueType::Struct;
-    if (variable.type != ValueType::Struct) return false;
+bool LoopPlanner::mayHold(const Type& type, const Type& list, NameSet& seen) const {
+    const auto found = [&](const Type& part) {
+        return (part == ValueType::Array && sameContents(part, list)) ||
+            mayHold(part, list, seen);
+    };
+    if (type == ValueType::Array || type == ValueType::Map) return found(type.elementType());
+    if (type != ValueType::Struct || !seen.insert(type.structName).second) return false;
     for (const auto& definition : program_.structs) {
-        if (definition.name != variable.structName) continue;
-        for (const ValueType field : definition.fieldTypes)
-            if (field == ValueType::Array || field == ValueType::Struct) return true;
-        return false;
+        if (definition.name != type.structName) continue;
+        for (const Type& field : definition.fieldTypes)
+            if (found(field)) return true;
     }
-    return true;
+    return false;
 }
 
 void LoopPlanner::requireDistinct(const std::string& list) {
@@ -659,16 +659,18 @@ void LoopPlanner::requireDistinct(const std::string& list) {
     for (const auto& [name, usage] : usage_)
         if (usage.writes == 0) others.insert(name);
 
+    const Type filled = variableType(function_, list);
     const auto check = [&](const Function& source, const std::string& name) {
         if (name == list) return;
-        const VariableInfo variable = variableInfo(source, name);
-        if (mayHoldLists(variable)) {
+        const Type variable = variableType(source, name);
+        NameSet seen;
+        if (mayHold(variable, filled, seen)) {
             if (reported_.insert(name).second)
                 fail(loop_.pos, "K262",
                      "'" + name + "' holds other lists, and one of them could be '" + list +
                          "', which this loop is filling.",
                      "Store the parts you need in plain variables before the loop.");
-        } else if (variable.type == ValueType::Array) {
+        } else if (variable == ValueType::Array && sameContents(variable, filled)) {
             plan_.mustDiffer.push_back({list, name});
         }
     };

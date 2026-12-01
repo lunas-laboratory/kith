@@ -54,6 +54,17 @@ inline bool isSyntheticName(const std::string& name) {
     return name.rfind("_kith_", 0) == 0;
 }
 
+inline bool makesNewContainer(const Expr& expression) {
+    if (expression.type != ValueType::Array && expression.type != ValueType::Struct &&
+        expression.type != ValueType::Map)
+        return false;
+    if (expression.kind == Expr::Kind::ArrayLiteral) return true;
+    return expression.kind == Expr::Kind::Call && expression.text != "array.push" &&
+        expression.text != "array.concat" && expression.text != "array.pop" &&
+        expression.text != "read" && expression.text != "write" &&
+        expression.text != "compiler.black_box" && expression.text != "_kith.value";
+}
+
 inline bool sameExpression(const Expr& a, const Expr& b) {
     if (a.kind != b.kind || a.arguments.size() != b.arguments.size() ||
         a.stringParts.size() != b.stringParts.size() ||

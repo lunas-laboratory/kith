@@ -28,12 +28,6 @@ struct LastValue {
     bool everyRound = false;
 };
 
-struct VariableInfo {
-    ValueType type = ValueType::Integer;
-    ValueType elementType = ValueType::Unknown;
-    std::string structName;
-};
-
 struct LoopPlan {
     std::string counter;
     std::vector<std::string> captured;
@@ -45,7 +39,7 @@ struct LoopPlan {
     bool light = true;
 };
 
-VariableInfo variableInfo(const Function& function, const std::string& name);
+Type variableType(const Function& function, const std::string& name);
 
 class LoopPlanner {
 public:
@@ -85,7 +79,7 @@ private:
     bool repeatable(const Expr& expression) const;
     bool unchanging(const Expr& expression) const;
     bool usedOutside(const std::string& name) const;
-    bool mayHoldLists(const VariableInfo& variable) const;
+    bool mayHold(const Type& type, const Type& list, NameSet& seen) const;
 
     void readyStatements(const std::vector<StmtPtr>& statements, NameSet& ready);
     void readyStatement(const Stmt& statement, NameSet& ready);

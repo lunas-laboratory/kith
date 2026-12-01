@@ -1,4 +1,5 @@
 #include "masm_emitter.hpp"
+#include "../frontend/ast_walk.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -981,6 +982,24 @@ kith_alloc PROC
     ret
 kith_alloc ENDP
 
+kith_array_make PROC
+    push rbx
+    sub rsp, 20h
+    mov rbx, rcx
+    lea rcx, [rbx*8+24]
+    call kith_alloc
+    test rax, rax
+    jz kith_array_make_done
+    mov qword ptr [rax], rbx
+    lea rcx, [rax+24]
+    mov qword ptr [rax+8], rcx
+    mov qword ptr [rax+16], rbx
+kith_array_make_done:
+    add rsp, 20h
+    pop rbx
+    ret
+kith_array_make ENDP
+
 kith_array_new PROC
     push rbx
     push rdi
@@ -992,17 +1011,17 @@ kith_array_new PROC
     jns kith_array_new_size_ok
     xor ebx, ebx
 kith_array_new_size_ok:
-    lea rcx, [rbx*8+8]
-    call kith_alloc
+    mov rcx, rbx
+    call kith_array_make
     test rax, rax
     jz kith_array_new_done
-    mov qword ptr [rsp+10h], rax
-    mov qword ptr [rax], rbx
-    lea rdi, [rax+8]
+    mov r8, rax
+    lea rdi, [rax+24]
     mov rcx, rbx
     mov rax, rsi
+    cld
     rep stosq
-    mov rax, qword ptr [rsp+10h]
+    mov rax, r8
 kith_array_new_done:
     add rsp, 20h
     pop rsi
@@ -1011,40 +1030,102 @@ kith_array_new_done:
     ret
 kith_array_new ENDP
 
+kith_array_free PROC
+    push rbx
+    sub rsp, 20h
+    test rcx, rcx
+    jz kith_array_free_done
+    mov rbx, rcx
+    lea rax, [rcx+24]
+    mov rcx, qword ptr [rcx+8]
+    cmp rax, rcx
+    je kith_array_free_header
+    call kith_free
+kith_array_free_header:
+    mov rcx, rbx
+    call kith_free
+kith_array_free_done:
+    add rsp, 20h
+    pop rbx
+    ret
+kith_array_free ENDP
+
 kith_array_read PROC
-    mov rax, qword ptr [rcx + rdx*8 + 8]
+    mov rcx, qword ptr [rcx+8]
+    mov rax, qword ptr [rcx+rdx*8]
     ret
 kith_array_read ENDP
 
 kith_array_write PROC
-    mov qword ptr [rcx + rdx*8 + 8], r8
+    mov rcx, qword ptr [rcx+8]
+    mov qword ptr [rcx+rdx*8], r8
     mov rax, r8
     ret
 kith_array_write ENDP
 
 )ASM" R"ASM(
-kith_array_push PROC
+kith_array_reserve PROC
     push rbx
     push rsi
     sub rsp, 28h
-    mov rsi, rcx
-    mov qword ptr [rsp+20h], rdx
-    mov rbx, qword ptr [rsi]
-    lea rdx, [rbx*8+16]
-    mov rcx, rsi
+    mov rbx, rcx
+    mov rax, qword ptr [rbx+8]
+    mov rsi, qword ptr [rbx+16]
+    cmp rsi, rdx
+    jae kith_reserve_done
+    lea rsi, [rsi*2+4]
+    cmp rsi, rdx
+    jae kith_reserve_sized
+    mov rsi, rdx
+kith_reserve_sized:
+    lea rcx, [rbx+24]
+    cmp rax, rcx
+    je kith_reserve_move
+    mov rcx, rax
+    lea rdx, [rsi*8]
     call kith_resize
     test rax, rax
-    jz kith_push_fail
-    mov rdx, qword ptr [rsp+20h]
-    mov qword ptr [rax+rbx*8+8], rdx
-    lea rcx, [rbx+1]
-    mov qword ptr [rax], rcx
+    jz kith_reserve_done
+    jmp kith_reserve_store
+kith_reserve_move:
+    lea rcx, [rsi*8]
+    call kith_alloc
+    test rax, rax
+    jz kith_reserve_done
+    mov qword ptr [rsp+20h], rax
+    mov rcx, rax
+    mov rdx, qword ptr [rbx+8]
+    mov r8, qword ptr [rbx]
+    shl r8, 3
+    call kith_memcpy
+    mov rax, qword ptr [rsp+20h]
+kith_reserve_store:
+    mov qword ptr [rbx+8], rax
+    mov qword ptr [rbx+16], rsi
+kith_reserve_done:
     add rsp, 28h
     pop rsi
     pop rbx
     ret
-kith_push_fail:
-    xor eax, eax
+kith_array_reserve ENDP
+
+kith_array_push PROC
+    push rbx
+    push rsi
+    sub rsp, 28h
+    mov rbx, rcx
+    mov rsi, rdx
+    mov rdx, qword ptr [rcx]
+    inc rdx
+    call kith_array_reserve
+    test rax, rax
+    jz kith_push_done
+    mov rcx, qword ptr [rbx]
+    mov qword ptr [rax+rcx*8], rsi
+    inc rcx
+    mov qword ptr [rbx], rcx
+    mov rax, rbx
+kith_push_done:
     add rsp, 28h
     pop rsi
     pop rbx
@@ -1057,7 +1138,8 @@ kith_array_pop PROC
     jz kith_pop_empty
     dec rax
     mov qword ptr [rcx], rax
-    mov rax, qword ptr [rcx+rax*8+8]
+    mov rdx, qword ptr [rcx+8]
+    mov rax, qword ptr [rdx+rax*8]
     ret
 kith_pop_empty:
     test edx, edx
@@ -1073,38 +1155,25 @@ kith_array_concat PROC
     push rbx
     push rsi
     push rdi
-    push r12
-    sub rsp, 28h
+    sub rsp, 20h
     mov rsi, rcx
     mov rdi, rdx
-    mov rbx, qword ptr [rsi]
-    mov r12, qword ptr [rdi]
-    mov rax, rbx
-    add rax, r12
-    lea rdx, [rax*8+8]
-    mov rcx, rsi
-    call kith_resize
+    mov rbx, qword ptr [rdi]
+    mov rdx, qword ptr [rsi]
+    add rdx, rbx
+    call kith_array_reserve
     test rax, rax
-    jz kith_concat_fail
-    lea rcx, [rax+rbx*8+8]
-    mov qword ptr [rsp+20h], rax
-    lea rdx, [rdi+8]
-    mov r8, r12
+    jz kith_concat_done
+    mov rcx, qword ptr [rsi]
+    lea rcx, [rax+rcx*8]
+    mov rdx, qword ptr [rdi+8]
+    mov r8, rbx
     shl r8, 3
     call kith_memcpy
-    mov rax, qword ptr [rsp+20h]
-    add rbx, r12
-    mov qword ptr [rax], rbx
-    add rsp, 28h
-    pop r12
-    pop rdi
-    pop rsi
-    pop rbx
-    ret
-kith_concat_fail:
-    xor eax, eax
-    add rsp, 28h
-    pop r12
+    add qword ptr [rsi], rbx
+    mov rax, rsi
+kith_concat_done:
+    add rsp, 20h
     pop rdi
     pop rsi
     pop rbx
@@ -1133,14 +1202,15 @@ kith_array_slice PROC
     jbe kith_slice_sized
     mov r12, rax
 kith_slice_sized:
-    lea rcx, [r12*8+8]
-    call kith_alloc
+    mov rcx, r12
+    call kith_array_make
     test rax, rax
     jz kith_slice_fail
     mov qword ptr [rsp+20h], rax
     mov qword ptr [rax], r12
-    lea rcx, [rax+8]
-    lea rdx, [rsi+rdi*8+8]
+    lea rcx, [rax+24]
+    mov rdx, qword ptr [rsi+8]
+    lea rdx, [rdx+rdi*8]
     mov r8, r12
     shl r8, 3
     call kith_memcpy
@@ -1152,8 +1222,8 @@ kith_slice_sized:
     pop rbx
     ret
 kith_slice_empty:
-    mov rcx, 8
-    call kith_alloc
+    xor ecx, ecx
+    call kith_array_make
     test rax, rax
     jz kith_slice_fail
     mov qword ptr [rax], 0
@@ -1401,6 +1471,34 @@ void MasmEmitter::emitFunction(const Function& function) {
 
 void MasmEmitter::emitStatements(const Function& function, const std::vector<StmtPtr>& statements) {
     for (const auto& statement : statements) emitStatement(function, *statement);
+}
+
+void MasmEmitter::emitNewSlots(const Function& function, const Expr& call, int depth) {
+    const std::string begin = newLabel("new_slots");
+    const std::string done = newLabel("new_slots_end");
+    const int list = tempOffset(function, depth);
+    const int index = tempOffset(function, depth + 1);
+    emitExpression(function, *call.arguments[0], depth + 3);
+    if (call.arguments[0]->type == ValueType::Float) code_ << "    cvttsd2si rax, xmm0\n";
+    code_ << "    mov rcx, rax\n"
+          << "    xor edx, edx\n"
+          << "    call kith_array_new\n"
+          << "    mov qword ptr [rbp-" << list << "], rax\n"
+          << "    mov qword ptr [rbp-" << index << "], 0\n"
+          << begin << ":\n"
+          << "    mov rcx, qword ptr [rbp-" << list << "]\n"
+          << "    mov rdx, qword ptr [rbp-" << index << "]\n"
+          << "    cmp rdx, qword ptr [rcx]\n"
+          << "    jge " << done << "\n";
+    emitExpression(function, *call.arguments[1], depth + 3);
+    code_ << "    mov r8, rax\n"
+          << "    mov rcx, qword ptr [rbp-" << list << "]\n"
+          << "    mov rdx, qword ptr [rbp-" << index << "]\n"
+          << "    call kith_array_write\n"
+          << "    inc qword ptr [rbp-" << index << "]\n"
+          << "    jmp " << begin << "\n"
+          << done << ":\n"
+          << "    mov rax, qword ptr [rbp-" << list << "]\n";
 }
 
 void MasmEmitter::emitStatement(const Function& function, const Stmt& statement) {
@@ -1883,19 +1981,18 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
         }
         case Expr::Kind::ArrayLiteral: {
             const int count = static_cast<int>(expression.arguments.size());
-            code_ << "    mov rcx, " << ((count + 1) * 8) << "\n"
-                  << "    call kith_alloc\n"
-                  << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n"
-                  << "    mov qword ptr [rax], " << count << "\n";
+            code_ << "    mov rcx, " << count << "\n"
+                  << "    call kith_array_make\n"
+                  << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
             for (int i = 0; i < count; ++i) {
                 emitExpression(function, *expression.arguments[static_cast<std::size_t>(i)], depth + 1);
-                if (expression.elementType == ValueType::Float &&
+                if (expression.type.elementType() == ValueType::Float &&
                     expression.arguments[static_cast<std::size_t>(i)]->type != ValueType::Float)
                     code_ << "    cvtsi2sd xmm0, rax\n";
-                if (expression.elementType == ValueType::Float)
+                if (expression.type.elementType() == ValueType::Float)
                     code_ << "    movq rax, xmm0\n";
                 code_ << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
-                      << "    mov qword ptr [rcx+" << ((i + 1) * 8) << "], rax\n";
+                      << "    mov qword ptr [rcx+" << ((i + 3) * 8) << "], rax\n";
             }
             code_ << "    mov rax, qword ptr [rbp-" << tempOffset(function, depth) << "]\n";
             break;
@@ -1954,7 +2051,10 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 break;
             }
             if (expression.text == "array") {
-                if (expression.arguments.size() >= 2) {
+                if (expression.arguments.size() >= 2 &&
+                    makesNewContainer(*expression.arguments[1])) {
+                    emitNewSlots(function, expression, depth);
+                } else if (expression.arguments.size() >= 2) {
                     emitExpression(function, *expression.arguments[0], depth + 2);
                     if (expression.arguments[0]->type == ValueType::Float)
                         code_ << "    cvttsd2si rax, xmm0\n";
@@ -1997,7 +2097,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                         code_ << "    cvttsd2si rax, xmm0\n";
                     code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth + 1) << "], rax\n";
                     emitExpression(function, *expression.arguments[2], depth + 3);
-                    const ValueType elementType = expression.arguments.front()->elementType;
+                    const ValueType elementType = expression.arguments.front()->type.elementType();
                     if (expression.arguments[2]->type == ValueType::Float)
                         code_ << "    movq rax, xmm0\n";
                     else if (elementType == ValueType::Float)
@@ -2016,7 +2116,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                     emitExpression(function, *expression.arguments[0], depth + 3);
                     code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
                     emitExpression(function, *expression.arguments[1], depth + 3);
-                    const ValueType elementType = expression.arguments.front()->elementType;
+                    const ValueType elementType = expression.arguments.front()->type.elementType();
                     if (expression.arguments[1]->type == ValueType::Float)
                         code_ << "    movq rax, xmm0\n";
                     else if (elementType == ValueType::Float)
@@ -2583,8 +2683,9 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                       << "    call kith_resize\n";
             } else if (expression.text == "memory.free") {
                 emitExpression(function, *expression.arguments.front(), depth);
+                const bool list = expression.arguments.front()->type == ValueType::Array;
                 code_ << "    mov rcx, rax\n"
-                      << "    call kith_free\n"
+                      << "    call " << (list ? "kith_array_free" : "kith_free") << "\n"
                       << "    xor eax, eax\n";
             } else if (expression.text == "memory.read" || expression.text == "memory.read8" || expression.text == "memory.read64") {
                 emitExpression(function, *expression.arguments.front(), depth);
@@ -3335,7 +3436,7 @@ int MasmEmitter::maxTemp(const Expr& expression) const {
     } else if (expression.kind == Expr::Kind::Member && expression.left) {
         need = maxTemp(*expression.left);
     } else if (expression.kind == Expr::Kind::Index && expression.left && expression.right) {
-        need = std::max(maxTemp(*expression.left), 1 + maxTemp(*expression.right));
+        need = 2 + std::max(maxTemp(*expression.left), maxTemp(*expression.right));
         need = std::max(need, 3);
     } else if (expression.kind == Expr::Kind::String) {
         for (const auto& part : expression.stringParts)
@@ -3347,25 +3448,17 @@ int MasmEmitter::maxTemp(const Expr& expression) const {
 int MasmEmitter::maxTemp(const std::vector<StmtPtr>& statements) const {
     int need = 0;
     for (const auto& statement : statements) {
-        if (statement->expression) need = std::max(need, maxTemp(*statement->expression));
-        if (statement->target) {
-            need = std::max(need, 1 + maxTemp(*statement->expression));
-            if (statement->target->left)
-                need = std::max(need, 1 + maxTemp(*statement->target->left));
-            if (statement->target->right)
-                need = std::max(need, 2 + maxTemp(*statement->target->right));
-        }
         const auto clauseTemp = [&](const Stmt* clause) {
-            if (!clause) return 0;
-            int clauseNeed = 0;
-            if (clause->expression) clauseNeed = maxTemp(*clause->expression);
-            if (clause->target) {
-                clauseNeed = std::max(clauseNeed, 1 + maxTemp(*clause->expression));
-                if (clause->target->left)
-                    clauseNeed = std::max(clauseNeed, 1 + maxTemp(*clause->target->left));
-            }
-            return clauseNeed;
+            if (!clause || !clause->expression) return 0;
+            int deepest = maxTemp(*clause->expression);
+            if (!clause->target) return deepest;
+            if (clause->target->left)
+                deepest = std::max(deepest, maxTemp(*clause->target->left));
+            if (clause->target->right)
+                deepest = std::max(deepest, maxTemp(*clause->target->right));
+            return 3 + deepest;
         };
+        need = std::max(need, clauseTemp(statement.get()));
         need = std::max(need, clauseTemp(statement->initializer.get()));
         need = std::max(need, clauseTemp(statement->step.get()));
         for (const auto& branch : statement->branches) {
@@ -3657,8 +3750,8 @@ kith_list_next:
     jnz kith_list_count
     mov rcx, qword ptr [rsp+28h]
     call FindClose
-    lea rcx, [r13*8+8]
-    call kith_alloc
+    mov rcx, r13
+    call kith_array_make
     test rax, rax
     jz kith_list_fail
     mov r12, rax
@@ -3699,7 +3792,7 @@ kith_list_take:
     call kith_memcpy
     mov rax, qword ptr [rsp+30h]
     mov byte ptr [rax+r15], 0
-    mov qword ptr [r12+r14*8+8], rax
+    mov qword ptr [r12+r14*8+24], rax
     inc r14
 kith_list_bump:
     mov rcx, qword ptr [rsp+28h]
@@ -3735,8 +3828,8 @@ kith_list_shrunk:
     pop rbx
     ret
 kith_list_empty:
-    mov rcx, 8
-    call kith_alloc
+    xor ecx, ecx
+    call kith_array_make
     test rax, rax
     jz kith_list_fail
     mov qword ptr [rax], 0
@@ -4517,8 +4610,8 @@ kith_string_chars PROC
     mov rbx, rcx
     call lstrlenA
     mov r13, rax
-    lea rcx, [rax*8+8]
-    call kith_alloc
+    mov rcx, rax
+    call kith_array_make
     test rax, rax
     jz kith_schars_fail
     mov r12, rax
@@ -4534,7 +4627,7 @@ kith_schars_fill:
     movzx r10d, byte ptr [rbx+r14]
     mov byte ptr [rax], r10b
     mov byte ptr [rax+1], 0
-    mov qword ptr [r12+r14*8+8], rax
+    mov qword ptr [r12+r14*8+24], rax
     inc r14
     jmp kith_schars_fill
 kith_schars_partial:
@@ -4744,8 +4837,8 @@ kith_slines_count_next:
     je kith_slines_sized
     inc r13
 kith_slines_sized:
-    lea rcx, [r13*8+8]
-    call kith_alloc
+    mov rcx, r13
+    call kith_array_make
     test rax, rax
     jz kith_slines_fail
     mov r12, rax
@@ -4787,7 +4880,7 @@ kith_slines_copy:
     mov rax, qword ptr [rsp+28h]
     mov rdx, qword ptr [rsp+20h]
     mov byte ptr [rax+rdx], 0
-    mov qword ptr [r12+r14*8+8], rax
+    mov qword ptr [r12+r14*8+24], rax
     inc r14
     mov rdi, qword ptr [rsp+30h]
     lea rax, [rbx+rsi]
@@ -4810,8 +4903,8 @@ kith_slines_done:
     pop rbx
     ret
 kith_slines_empty:
-    mov rcx, 8
-    call kith_alloc
+    xor ecx, ecx
+    call kith_array_make
     test rax, rax
     jz kith_slines_fail
     mov qword ptr [rax], 0
@@ -5807,8 +5900,8 @@ kith_split_miss:
     jmp kith_split_count
 kith_split_sized:
     inc r13
-    lea rcx, [r13*8+8]
-    call kith_alloc
+    mov rcx, r13
+    call kith_array_make
     test rax, rax
     jz kith_split_fail
     mov r14, rax
@@ -5860,7 +5953,7 @@ kith_split_piece:
     mov r10, qword ptr [rsp+28h]
     mov byte ptr [rax+r8], 0
     mov r11, qword ptr [rsp+38h]
-    mov qword ptr [r14+r11*8+8], rax
+    mov qword ptr [r14+r11*8+24], rax
     inc r11
     mov qword ptr [rsp+38h], r11
     add r10, r12
@@ -5871,8 +5964,8 @@ kith_split_piece:
     jmp kith_split_done
 kith_split_bytes:
     mov r13, rbx
-    lea rcx, [rbx*8+8]
-    call kith_alloc
+    mov rcx, rbx
+    call kith_array_make
     test rax, rax
     jz kith_split_fail
     mov r14, rax
@@ -5891,7 +5984,7 @@ kith_split_byte_loop:
     mov dl, byte ptr [rsi+r11]
     mov byte ptr [rax], dl
     mov byte ptr [rax+1], 0
-    mov qword ptr [r14+r11*8+8], rax
+    mov qword ptr [r14+r11*8+24], rax
     inc r11
     mov qword ptr [rsp+38h], r11
     jmp kith_split_byte_loop
@@ -5933,6 +6026,7 @@ kith_string_join PROC
     mov rbx, qword ptr [rsi]
     test rbx, rbx
     jz kith_join_empty
+    mov rsi, qword ptr [rsi+8]
     mov rcx, rdi
     call lstrlenA
     mov r12d, eax
@@ -5941,7 +6035,7 @@ kith_string_join PROC
 kith_join_size:
     cmp r14, rbx
     jae kith_join_alloc
-    mov rax, qword ptr [rsi+r14*8+8]
+    mov rax, qword ptr [rsi+r14*8]
     mov rcx, rax
     call lstrlenA
     add r13, rax
@@ -5962,10 +6056,10 @@ kith_join_alloc:
 kith_join_loop:
     cmp r15, rbx
     jae kith_join_nul
-    mov rax, qword ptr [rsi+r15*8+8]
+    mov rax, qword ptr [rsi+r15*8]
     mov rcx, rax
     call lstrlenA
-    mov rdx, qword ptr [rsi+r15*8+8]
+    mov rdx, qword ptr [rsi+r15*8]
     mov rcx, qword ptr [rsp+20h]
     mov r8d, eax
     call kith_memcpy
@@ -7763,8 +7857,8 @@ kith_plist_count:
     jnz kith_plist_count
     mov rcx, qword ptr [rsp+28h]
     call CloseHandle
-    lea rcx, [r13*8+8]
-    call kith_alloc
+    mov rcx, r13
+    call kith_array_make
     test rax, rax
     jz kith_plist_fail
     mov r12, rax
@@ -7800,7 +7894,7 @@ kith_plist_fill:
     call kith_memcpy
     mov rax, qword ptr [rsp+30h]
     mov byte ptr [rax+r15], 0
-    mov qword ptr [r12+r14*8+8], rax
+    mov qword ptr [r12+r14*8+24], rax
     inc r14
 kith_plist_bump:
     mov rcx, qword ptr [rsp+28h]
@@ -7840,8 +7934,8 @@ kith_plist_first_close_empty:
     mov rcx, qword ptr [rsp+28h]
     call CloseHandle
 kith_plist_empty:
-    mov rcx, 8
-    call kith_alloc
+    xor ecx, ecx
+    call kith_array_make
     test rax, rax
     jz kith_plist_fail
     mov qword ptr [rax], 0

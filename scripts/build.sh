@@ -26,6 +26,7 @@ sources=(
     src/semantic/globals.cpp
     src/semantic/effects.cpp
     src/semantic/linux_memory.cpp
+    src/semantic/type_rules.cpp
     src/semantic/maps.cpp
     src/semantic/together_plan.cpp
     src/semantic/together_lower.cpp

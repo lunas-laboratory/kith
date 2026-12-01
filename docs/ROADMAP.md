@@ -13,7 +13,8 @@
 - Unsigned and sized integer types (`u8`, `i32`, ...) for packed data.
 - Function values and methods on structs.
 - Pointer types and a clearer memory model.
-- Resizable arrays and slices on top of the current fixed-size heap arrays.
+- Automatic memory freeing.
+- Combining maps in `together` loops.
 - Packages and visibility on top of `#use "file.kth"`.
 
 ## Backend

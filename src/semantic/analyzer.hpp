@@ -3,6 +3,7 @@
 #include "../core/builtins.hpp"
 #include "../core/diagnostic.hpp"
 #include "../frontend/ast.hpp"
+#include "type_rules.hpp"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -16,36 +17,41 @@ public:
 
 private:
     using Names = std::unordered_set<std::string>;
+    enum class Guess { None, Containers, Numbers };
     void collectSlots(Function& function);
     void addSlot(Function& function, const std::string& name, const SourcePos& pos);
     void collectStatements(Function& function, const std::vector<StmtPtr>& statements);
     void inferTypes(Program& program);
+    void inferUntilStable(Program& program);
+    void inferRound(Program& program, bool backwards);
+    void inferFunction(Function& function);
     void inferStatements(Function& function, const std::vector<StmtPtr>& statements);
-    ValueType inferExpression(Function& function, Expr& expression);
-    ValueType mergeTypes(ValueType left, ValueType right) const;
-    ValueType refineType(ValueType known, ValueType found) const;
-    void setSlotType(Function& function, int slot, ValueType type);
-    void setSlotElementType(Function& function, int slot, ValueType elementType);
-    void setSlotStructName(Function& function, int slot, const std::string& structName);
-    void setReturnType(Function& function, ValueType type);
-    void setReturnValue(Function& function, Expr& value);
-    void setSlotDetails(Function& function, int slot, const Expr& value);
-    void learnDetails(Function& function, const Expr& target, ValueType elementType,
-                      const std::string& structName);
-    void learnMap(Function& function, const Expr& map, ValueType key, ValueType value);
-    bool inferMapCall(Function& function, Expr& call);
+    void inferAssign(Function& function, Stmt& statement);
+    Type inferExpression(Function& function, Expr& expression);
+    void note(bool changed) { typesChanged_ = typesChanged_ || changed; }
+    Type readable(const Type& type) const;
+    Type makeList(Expr& expression, const Type& element);
+    void setSlotType(Function& function, int slot, const Type& type);
+    void setReturnType(Function& function, const Type& type);
+    void learnStore(const Expr& target, const Type& value);
+    void guessFromUse(Function& function, Expr& value, const Type& use);
+    void learnKey(const Type& map, const Type& key);
+    bool inferMapCall(Expr& call);
+    bool storesMaps(const std::string& name) const;
+    void checkListCall(const Expr& call);
+    void checkConstructor(const StructDef& definition, const Expr& call);
+    void checkImplicitReturn(const Function& function);
     bool checkMapCall(const Expr& call);
     void checkMapKey(const Expr& map, const Expr& key);
     void checkMapValue(const Expr& map, const Expr& value);
     void checkArgumentDetails(const Function& target, const Expr& call);
-    void setStructFieldType(StructDef& definition, std::size_t field, ValueType type);
+    void setStructFieldType(StructDef& definition, std::size_t field, const Type& type);
     bool isArrayOperation(const Expr& expression) const;
     bool isStructConstructor(const std::string& name) const;
     StructDef* findStruct(const std::string& name);
     const StructDef* findStruct(const std::string& name) const;
+    Type structWithField(const std::string& field) const;
     int findFieldIndex(const StructDef& definition, const std::string& field) const;
-    bool compatible(ValueType expected, ValueType actual) const;
-    bool numeric(ValueType type) const;
     bool intrinsic(const std::string& name, std::size_t& arity) const;
     BuiltinInfo resolveProcess(const std::string& name) const;
     BuiltinInfo resolveDraw(const std::string& name, std::size_t arity) const;
@@ -67,6 +73,7 @@ private:
     Diagnostics& diagnostics_;
     Program* program_ = nullptr;
     bool typesChanged_ = false;
+    Guess guess_ = Guess::None;
     bool processModuleActive_ = false;
     bool drawModuleActive_ = false;
     std::unordered_map<std::string, std::size_t> functionArities_;
