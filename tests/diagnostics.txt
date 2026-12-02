@@ -155,6 +155,13 @@ while x < 3 together {
     x += 1
 }
 
+=== K126
+names = ["a", "b"]
+free
+
+=== K126
+free = 3
+
 === K201
 func f() {
     return 1
@@ -865,3 +872,26 @@ func show() {
 first = 1
 second = 2
 output.line(show())
+
+=== K270
+count = 5
+free count
+
+=== K270
+free [1, 2]
+
+=== K270
+buffer = memory.allocate(8)
+free buffer
+
+=== K271
+items = ["a{1}"]
+free items
+output.line(items.length)
+
+=== K271
+items = [1]
+for i = 0 to 3 {
+    output.line(items.length)
+    free items
+}

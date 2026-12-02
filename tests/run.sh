@@ -11,13 +11,17 @@ fi
 out="$root/build"
 mkdir -p "$out"
 failures=0
+backend=()
+if [ -n "${KITH_BACKEND:-}" ]; then
+    backend=(--backend "$KITH_BACKEND")
+fi
 
 run_case() {
     local name="$1"
     shift
     local source="$root/tests/cases/$name.kth"
     local exe="$out/${name//\//-}"
-    if ! ./kith --build "$source" -out "$exe" --force --opt-level "${KITH_OPT:-O2}" >"$out/$name.log" 2>&1; then
+    if ! ./kith --build "$source" -out "$exe" --force "${backend[@]}" --opt-level "${KITH_OPT:-O2}" >"$out/$name.log" 2>&1; then
         echo "[FAIL] $name (compile)"
         cat "$out/$name.log"
         failures=$((failures + 1))
@@ -73,7 +77,7 @@ run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2
 
 single="$out/together_single.kth"
 sed 's/ together {/ {/' "$root/tests/cases/together.kth" >"$single"
-if ./kith --build "$single" -out "$out/together_single" --force >/dev/null 2>&1 &&
+if ./kith --build "$single" -out "$out/together_single" --force "${backend[@]}" >/dev/null 2>&1 &&
     expected="$("$out/together_single")" && [ -n "$expected" ]; then
     different=0
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -90,6 +94,8 @@ else
     failures=$((failures + 1))
 fi
 
+run_case free "grid: 6 r1c2" "names: a1 new c3" "ages: 9 4" "pet: rex2 c" "text freed twice" \
+    "together: 20000" "rounds: 14000"
 run_case net "sent: 62" "status: 1" "length: 1" "body: 1"
 run_case match "d0: zero" "d2: small" "d50: medium" "d100: large" "before stop: 2"
 run_case literals "mb: 3145728" "name: kith" "neg: -2.500000000" "sep: 1000000" "bin: 15" \
@@ -114,7 +120,7 @@ check_diagnostic() {
 
 busy_source="$out/busy_port.kth"
 printf '%s\n' 'first = net.listen(18433)' 'second = net.listen(18433)' 'output.line("still running")' >"$busy_source"
-if ./kith --build "$busy_source" -out "$out/busy_port" --force >/dev/null 2>&1; then
+if ./kith --build "$busy_source" -out "$out/busy_port" --force "${backend[@]}" >/dev/null 2>&1; then
     busy_log="$("$out/busy_port" 2>&1)" && busy_exit=0 || busy_exit=$?
     if [ "$busy_exit" -eq 1 ] && grep -qF "cannot listen on port 18433" <<<"$busy_log" &&
         ! grep -qF "still running" <<<"$busy_log"; then
@@ -129,9 +135,26 @@ else
     failures=$((failures + 1))
 fi
 
+position_source="$out/position.kth"
+printf '%s\n' 'items = [1, 2, 3]' 'at = 5' 'output.line(items[at])' 'output.line("still running")' >"$position_source"
+if ./kith --build "$position_source" -out "$out/position" --force "${backend[@]}" >/dev/null 2>&1; then
+    position_log="$("$out/position" 2>&1)" && position_exit=0 || position_exit=$?
+    if [ "$position_exit" -eq 1 ] && grep -qF "position.kth:3: error: list position 5 is outside the list of length 3" <<<"$position_log" &&
+        ! grep -qF "still running" <<<"$position_log"; then
+        echo "[PASS] wrong list position stops"
+    else
+        echo "[FAIL] wrong list position stops (exit $position_exit)"
+        echo "$position_log"
+        failures=$((failures + 1))
+    fi
+else
+    echo "[FAIL] wrong list position stops (compile)"
+    failures=$((failures + 1))
+fi
+
 comment_source="$out/comments.kth"
 printf '%s\n' 'x = 1 // line' '/* block /* nested */ still a block */' 'output.line("comments: {x}")' >"$comment_source"
-if ./kith --build "$comment_source" -out "$out/comments" --force >/dev/null 2>&1 &&
+if ./kith --build "$comment_source" -out "$out/comments" --force "${backend[@]}" >/dev/null 2>&1 &&
     [ "$("$out/comments")" = "comments: 1" ]; then
     echo "[PASS] comments"
 else
@@ -159,6 +182,9 @@ check_diagnostic K267 'func first(l) {\n    return l[0]\n}\noutput.line(first([1
 check_diagnostic K262 'm = {}\nfor i = 0 to 9 together {\n    m[0] = i\n    m[1] = m.get(1, 0) + 1\n}\n'
 check_diagnostic K268 'm = {"a": 1}\nm[5] = 2\n'
 check_diagnostic K269 'x = 5\ny = x.has(3)\n'
+check_diagnostic K126 'x = [1]\nfree\n'
+check_diagnostic K270 'x = 5\nfree x\n'
+check_diagnostic K271 'x = [1]\nfree x\noutput.line(x.length)\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'
 
 if [ "$failures" -ne 0 ]; then

@@ -1,6 +1,7 @@
 #include "release.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "build_ast.hpp"
+#include "free.hpp"
 #include "release_plan.hpp"
 #include "release_temporaries.hpp"
 #include "type_rules.hpp"
@@ -33,6 +34,27 @@ public:
             return evaluate(callWith("_kith_map_free", ValueType::Integer, pos,
                 callWith("_kith.address", ValueType::Integer, pos, std::move(value))));
         return evaluate(callWith("_kith.free", ValueType::Integer, pos, std::move(value)));
+    }
+
+    std::vector<StmtPtr> force(Function& function, ExprPtr value, const Type& type) {
+        const SourcePos pos = value->pos;
+        std::vector<StmtPtr> result;
+        if (type == ValueType::String || !holdsValues(type)) {
+            result.push_back(release(std::move(value), type, Release::Deep));
+            return result;
+        }
+        addVariable(function, kHeld, ValueType::Integer);
+        addVariable(function, kSeen, ValueType::Integer);
+        result.push_back(assign(kHeld, callWith("_kith.address", ValueType::Integer, pos,
+                                                std::move(value))));
+        result.push_back(assign(kSeen, callWith("_kith_seen_new", ValueType::Integer, pos)));
+        result.push_back(evaluate(callWith("_kith_seen_add", ValueType::Integer, pos,
+            counter(kSeen, pos), counter(kHeld, pos))));
+        result.push_back(evaluate(callWith(functionFor(type, true), ValueType::Integer, pos,
+            counter(kHeld, pos), counter(kSeen, pos))));
+        result.push_back(evaluate(callWith("_kith_seen_drop", ValueType::Integer, pos,
+                                           counter(kSeen, pos))));
+        return result;
     }
 
     void moveTo(Program& program) {
@@ -71,14 +93,15 @@ private:
         }
     }
 
-    std::string functionFor(const Type& type) {
-        const std::string description = describe(type);
+    std::string functionFor(const Type& type, bool forced = false) {
+        const std::string description = (forced ? "forced " : "") + describe(type);
         const auto known = names_.find(description);
         if (known != names_.end()) return known->second;
-        const std::string name = "_kith_release_" + std::to_string(names_.size());
+        const std::string name = (forced ? "_kith_force_" : "_kith_release_") +
+            std::to_string(names_.size());
         names_[description] = name;
-        std::vector<StmtPtr> body = type == ValueType::Array ? releaseList(type)
-            : type == ValueType::Map ? releaseMap(type) : releaseStruct(type);
+        std::vector<StmtPtr> body = type == ValueType::Array ? releaseList(type, forced)
+            : type == ValueType::Map ? releaseMap(type, forced) : releaseStruct(type, forced);
         Function function;
         function.name = name;
         function.returnType = ValueType::Integer;
@@ -86,6 +109,11 @@ private:
         function.parameterTypes = {ValueType::Integer};
         addVariable(function, "value", ValueType::Integer);
         addVariable(function, "at", ValueType::Integer);
+        if (forced) {
+            function.parameters.push_back("seen");
+            function.parameterTypes.push_back(ValueType::Integer);
+            addVariable(function, "seen", ValueType::Integer);
+        }
         function.body.push_back(when(binary("!=", number("value"), integer(0, pos_),
                                             ValueType::Integer), std::move(body)));
         auto done = std::make_unique<Stmt>();
@@ -109,15 +137,27 @@ private:
             ValueType::Integer);
     }
 
-    StmtPtr releaseItem(ExprPtr address, const Type& type) {
-        return release(callWith("_kith.value", type, pos_, std::move(address)), type,
-                       Release::Deep);
+    StmtPtr releaseItem(ExprPtr address, const Type& type, bool forced) {
+        if (!forced)
+            return release(callWith("_kith.value", type, pos_, std::move(address)), type,
+                           Release::Deep);
+        ExprPtr fresh = callWith("_kith_seen_add", ValueType::Integer, pos_, number("seen"),
+                                 cloneExpr(*address));
+        std::vector<StmtPtr> body;
+        if (type != ValueType::String && holdsValues(type))
+            body.push_back(evaluate(callWith(functionFor(type, true), ValueType::Integer, pos_,
+                                             std::move(address), number("seen"))));
+        else
+            body.push_back(release(callWith("_kith.value", type, pos_, std::move(address)),
+                                   type, Release::Deep));
+        return when(binary("!=", std::move(fresh), integer(0, pos_), ValueType::Integer),
+                    std::move(body));
     }
 
-    std::vector<StmtPtr> releaseList(const Type& type) {
+    std::vector<StmtPtr> releaseList(const Type& type, bool forced) {
         std::vector<StmtPtr> items;
         items.push_back(releaseItem(read(itemAddress(read(number("value"), 8), 8), 0),
-                                    type.elementType()));
+                                    type.elementType(), forced));
         std::vector<StmtPtr> body;
         body.push_back(countedLoop("at", integer(0, pos_), read(number("value"), 0),
                                    std::move(items)));
@@ -126,24 +166,24 @@ private:
         return body;
     }
 
-    std::vector<StmtPtr> releaseStruct(const Type& type) {
+    std::vector<StmtPtr> releaseStruct(const Type& type, bool forced) {
         std::vector<StmtPtr> body;
         const StructDef* definition = structOf(type);
         for (std::size_t i = 0; i < definition->fieldTypes.size(); ++i)
             if (livesInMemory(definition->fieldTypes[i]))
                 body.push_back(releaseItem(read(number("value"),
-                    static_cast<std::int64_t>(i) * 8), definition->fieldTypes[i]));
+                    static_cast<std::int64_t>(i) * 8), definition->fieldTypes[i], forced));
         body.push_back(evaluate(callWith("_kith.free", ValueType::Integer, pos_,
                                          number("value"))));
         return body;
     }
 
-    std::vector<StmtPtr> releaseMap(const Type& type) {
+    std::vector<StmtPtr> releaseMap(const Type& type, bool forced) {
         std::vector<StmtPtr> body;
         if (livesInMemory(type.elementType())) {
             const auto entry = [&] { return itemAddress(read(number("value"), 8), 24); };
             std::vector<StmtPtr> item;
-            item.push_back(releaseItem(read(entry(), 16), type.elementType()));
+            item.push_back(releaseItem(read(entry(), 16), type.elementType(), forced));
             std::vector<StmtPtr> entries;
             entries.push_back(when(binary("!=", read(entry(), 0), integer(0, pos_),
                                           ValueType::Integer), std::move(item)));
@@ -154,6 +194,9 @@ private:
             number("value"), integer(hasTextKeys(type) ? 1 : 0, pos_))));
         return body;
     }
+
+    static constexpr const char* kHeld = "_kith_freed";
+    static constexpr const char* kSeen = "_kith_seen";
 
     const Program& program_;
     const SourcePos pos_;
@@ -245,6 +288,8 @@ private:
             rewrite(statement->elseBody);
             rewrite(statement->body);
             if (statement->kind == Stmt::Kind::Return) addReturn(result, std::move(statement));
+            else if (statement->expression && isFree(*statement->expression))
+                addFree(result, std::move(statement));
             else addStatement(result, std::move(statement));
         }
         list = std::move(result);
@@ -274,6 +319,63 @@ private:
         if (moved == plan_.moves.end()) return;
         for (const auto& source : moved->second)
             if (source != name) result.push_back(assign(source, integer(0, pos)));
+    }
+
+    static ExprPtr emptyValue(const Type& type, const SourcePos& pos) {
+        if (type != ValueType::String)
+            return callWith("_kith.value", type, pos, integer(0, pos));
+        ExprPtr text = typed(Expr::Kind::String, type, pos);
+        text->stringParts.push_back({"", nullptr, pos});
+        return text;
+    }
+
+    static bool isFixed(const Expr& expression) {
+        if (expression.kind == Expr::Kind::String) {
+            for (const auto& part : expression.stringParts)
+                if (part.expression) return false;
+            return true;
+        }
+        return expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Integer ||
+            expression.kind == Expr::Kind::Float;
+    }
+
+    ExprPtr steady(std::vector<StmtPtr>& result, ExprPtr expression) {
+        if (expression->kind == Expr::Kind::Index || expression->kind == Expr::Kind::Member) {
+            expression->left = steady(result, std::move(expression->left));
+            if (expression->right) expression->right = steady(result, std::move(expression->right));
+            return expression;
+        }
+        if (isFixed(*expression)) return expression;
+        const std::string name = "_kith_free_part_" + std::to_string(parts_++);
+        const Type type = expression->type;
+        const SourcePos pos = expression->pos;
+        addVariable(function_, name, type);
+        result.push_back(assign(name, std::move(expression)));
+        return variable(name, type, pos);
+    }
+
+    void addFree(std::vector<StmtPtr>& result, StmtPtr statement) {
+        finishExpressions(*statement);
+        ExprPtr place = std::move(statement->expression->arguments.front());
+        const Type type = place->type;
+        const SourcePos pos = statement->pos;
+        if (!livesInMemory(type)) return;
+        ExprPtr value;
+        if (place->kind == Expr::Kind::Name) {
+            value = cloneExpr(*place);
+            for (auto& step : releases_.force(function_, std::move(value), type))
+                result.push_back(std::move(step));
+            result.push_back(assign(place->text, emptyValue(type, pos)));
+            return;
+        }
+        place = steady(result, std::move(place));
+        addVariable(function_, kItem, ValueType::Integer);
+        result.push_back(assign(kItem, callWith("_kith.address", ValueType::Integer, pos,
+                                                cloneExpr(*place))));
+        result.push_back(store(std::move(place), emptyValue(type, pos)));
+        value = callWith("_kith.value", type, pos, counter(kItem, pos));
+        for (auto& step : releases_.force(function_, std::move(value), type))
+            result.push_back(std::move(step));
     }
 
     void addReturn(std::vector<StmtPtr>& result, StmtPtr statement) {
@@ -311,17 +413,20 @@ private:
     }
 
     static constexpr const char* kResult = "_kith_result";
+    static constexpr const char* kItem = "_kith_free_item";
 
     Function& function_;
     const ReleasePlan& plan_;
     ReleaseFunctions& releases_;
     NameSet started_;
+    int parts_ = 0;
 };
 
 void returnLastValue(Function& function) {
     if (function.name == "main" || function.body.empty()) return;
     Stmt& last = *function.body.back();
-    if (last.kind == Stmt::Kind::Expression && last.expression) last.kind = Stmt::Kind::Return;
+    if (last.kind == Stmt::Kind::Expression && last.expression && !isFree(*last.expression))
+        last.kind = Stmt::Kind::Return;
 }
 }
 
@@ -335,13 +440,17 @@ void addReleases(Program& program) {
     }
 
     const EffectTable effects(program, Tracked::EverythingInMemory);
+    std::map<std::string, PlanBasis> bases;
+    for (const auto& function : program.functions)
+        if (isManaged(function)) bases.emplace(function.name, preparePlan(effects, function));
     std::map<std::string, ReleasePlan> plans;
     bool changed = true;
     while (changed) {
         changed = false;
         for (const auto& function : program.functions) {
             if (!isManaged(function)) continue;
-            ReleasePlan plan = ReleasePlanner(program, effects, results, function).plan();
+            ReleasePlan plan =
+                ReleasePlanner(program, effects, results, function, bases.at(function.name)).plan();
             changed = changed || !(results[function.name] == plan.result);
             results[function.name] = plan.result;
             plans[function.name] = std::move(plan);

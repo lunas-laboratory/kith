@@ -51,6 +51,7 @@ bool Parser::takesName(TokenKind kind) const {
         case TokenKind::Repeat:
         case TokenKind::Match:
         case TokenKind::Global:
+        case TokenKind::Free:
         case TokenKind::Break:
         case TokenKind::Continue:
         case TokenKind::Return:
@@ -334,6 +335,7 @@ StmtPtr Parser::parseStatement() {
     if (match(TokenKind::Repeat)) return parseRepeat();
     if (match(TokenKind::Match)) return parseMatch();
     if (match(TokenKind::Global)) return parseGlobal();
+    if (match(TokenKind::Free)) return parseFree();
     if (match(TokenKind::Break)) {
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Break;
@@ -675,6 +677,28 @@ StmtPtr Parser::parseGlobal() {
     auto statement = std::make_unique<Stmt>();
     statement->kind = Stmt::Kind::Block;
     statement->pos = pos;
+    return statement;
+}
+
+StmtPtr Parser::parseFree() {
+    auto call = std::make_unique<Expr>();
+    call->kind = Expr::Kind::Call;
+    call->text = "free";
+    call->pos = tokens_[current_ - 1].pos;
+    if (check(TokenKind::Equal) || check(TokenKind::CompoundAssign)) {
+        diagnostics_.error(call->pos, "K126", "free is a Kith keyword, so it cannot name a variable.",
+            "Pick another name, such as free_count.");
+        ++current_;
+        parseExpression();
+    } else if (check(TokenKind::Newline) || check(TokenKind::RightBrace) || check(TokenKind::End))
+        diagnostics_.error(call->pos, "K126", "free needs the value to free.",
+            "Write free name, free list[i] or free pet.field.");
+    else
+        call->arguments.push_back(parseExpression());
+    auto statement = std::make_unique<Stmt>();
+    statement->kind = Stmt::Kind::Expression;
+    statement->pos = call->pos;
+    statement->expression = std::move(call);
     return statement;
 }
 

@@ -1,0 +1,76 @@
+struct Pet {
+    name
+    tags
+}
+
+func rows(count) {
+    grid = []
+    for i = 0 to count {
+        row = []
+        for j = 0 to 3 {
+            row = array.push(row, "r{i}c{j}")
+        }
+        grid = array.push(grid, row)
+    }
+    return grid
+}
+
+func drop(list) {
+    free list
+}
+
+grid = rows(4)
+shared = ["s{1}", "t"]
+grid = array.push(grid, shared)
+grid = array.push(grid, shared)
+output.line("grid: {grid.length} {grid[1][2]}")
+free grid
+
+names = ["a{1}", "b{2}", "c{3}"]
+free names[1]
+names[1] = "new"
+output.line("names: {names[0]} {names[1]} {names[2]}")
+
+ages = {}
+ages["bob"] = [1, 2, 3]
+ages["amy"] = [4]
+free ages["bob"]
+ages["bob"] = [9]
+output.line("ages: {ages["bob"][0]} {ages["amy"][0]}")
+
+pet = Pet("rex{2}", ["a{1}", "b"])
+free pet.tags
+pet.tags = ["c"]
+output.line("pet: {pet.name} {pet.tags[0]}")
+free pet
+
+text = "hello {names.length}"
+if text.length > 3 {
+    free text
+}
+free text
+output.line("text freed twice")
+
+again = ["x{1}"]
+drop(again)
+
+total = 0
+for i = 0 to 1000 together {
+    parts = []
+    for j = 0 to 20 {
+        parts = array.push(parts, "p{i}-{j}")
+    }
+    total += parts.length
+    free parts
+}
+output.line("together: {total}")
+
+big = 0
+for round = 0 to 2000 {
+    block = array(1000, 7)
+    big += block[999]
+    free block
+}
+output.line("rounds: {big}")
+free names
+free ages

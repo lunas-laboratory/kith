@@ -10,5 +10,5 @@ struct Liveness {
     std::unordered_map<const Stmt*, NameSet> after;
 };
 
-Liveness findLiveness(const Function& function);
+Liveness findLiveness(const Function& function, bool freeUses = true);
 }

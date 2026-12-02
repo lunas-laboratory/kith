@@ -42,6 +42,7 @@ private:
     StmtPtr makeCountedLoop(const std::string& counter, ExprPtr limit, SourcePos pos) const;
     StmtPtr parseMatch();
     StmtPtr parseGlobal();
+    StmtPtr parseFree();
     ExprPtr makeName(const std::string& name, SourcePos pos) const;
     ExprPtr makeInteger(std::int64_t value, SourcePos pos) const;
     ExprPtr makeBinary(std::string op, ExprPtr left, ExprPtr right, SourcePos pos) const;

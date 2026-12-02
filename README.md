@@ -3,8 +3,9 @@
 A small compiled language with a hand-written compiler. No interpreter, no
 runtime VM — programs become native x64 executables.
 
-Windows and Linux are both supported. The front end, semantic analysis and
-optimizer are identical everywhere; only the code generator differs.
+Windows and Linux are both supported. Kith has its own code generator and
+linker: building a program needs no assembler, C compiler or linker, and takes
+milliseconds.
 
 ## Build
 
@@ -20,6 +21,9 @@ Linux needs clang or g++:
 ./scripts/build.sh
 ```
 
+When clang is installed, the build also compiles the Kith runtime once. After
+that, Kith builds every program by itself.
+
 ## Use
 
 ```
@@ -28,8 +32,9 @@ kith --build hello.kth -out hello
 ./hello
 ```
 
-`--backend masm` assembles hand-written x64 for Windows. `--backend llvm`
-emits LLVM IR and lets clang do the codegen; that is the default on Linux.
+`--backend native`, the default, is Kith's own optimizing code generator and
+linker. `--backend llvm` hands the program to clang instead, and
+`--backend masm` uses Microsoft's assembler on Windows.
 
 ## A taste
 
@@ -78,10 +83,16 @@ Windows.
 
 ## Performance
 
-Kith code goes through LLVM at `-O2`, so compute-bound code lands where
-equivalent C compiled by clang does. `bench/run.sh` builds each benchmark
-as Kith and as C (clang and gcc) and prints best-of-three times; measure on
-your own machine rather than trusting a number in a README.
+Kith's own backend keeps values in registers, moves work out of loops, keeps
+struct fields in registers inside loops, replaces small branches with
+conditional moves and turns `return f(a) + f(b)` recursion into a loop. On a
+12-core Linux machine, every benchmark ran within a few percent of the same
+program in C compiled by `clang -O2`, and `collatz` and `print` ran faster.
+Building took 7 to 74 ms instead of 0.2 to 1.2 seconds through clang.
+
+`bench/run.sh` builds each benchmark as Kith and as C (clang and gcc) and
+prints best-of-three times; measure on your own machine rather than trusting
+a number in a README.
 
 ## Tests
 

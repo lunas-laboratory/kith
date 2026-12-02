@@ -1,4 +1,5 @@
 #include "effects.hpp"
+#include "free.hpp"
 #include "../core/builtins.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "type_rules.hpp"
@@ -324,6 +325,14 @@ void EffectTable::settleRoots(RootScope& scope, const std::vector<StmtPtr>& stat
 
 void EffectTable::addCallChanges(const RootScope& scope, const Expr& call,
                                  std::vector<ContentChange>& changes) const {
+    if (isFree(call) && !call.arguments.empty()) {
+        const Expr& place = *call.arguments.front();
+        const bool part = place.kind == Expr::Kind::Index || place.kind == Expr::Kind::Member;
+        const Expr& container = part ? *place.left : place;
+        changes.push_back({call.pos, &container, nullptr, {}, reachOf(scope, container).self,
+                           part ? &place : nullptr});
+        return;
+    }
     if (changesFirstArgument(call)) {
         const Expr& container = *call.arguments.front();
         changes.push_back({call.pos, &container, nullptr, {}, reachOf(scope, container).self});

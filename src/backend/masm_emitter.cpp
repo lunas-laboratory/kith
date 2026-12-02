@@ -168,7 +168,10 @@ std::string MasmEmitter::emit(const Program& program) {
         result << "includelib user32.lib\n"
                << "includelib gdi32.lib\n";
     result << "\n.data\n";
-    result << "kith_net_table dq 1024 dup(0)\n";
+    result << "kith_net_table dq 1024 dup(0)\n"
+           << "kith_index_text_a db \": error: list position \", 0\n"
+           << "kith_index_text_b db \" is outside the list of length \", 0\n"
+           << "kith_index_text_c db 10, 0\n";
     result << workerData() << data_.str();
     for (const auto& function : program.functions) {
         if (!function.topLevel) continue;
@@ -1065,6 +1068,58 @@ kith_array_write PROC
 kith_array_write ENDP
 
 )ASM" R"ASM(
+kith_array_at PROC
+    cmp rdx, qword ptr [rcx]
+    jae kith_index_fail
+    mov rcx, qword ptr [rcx+8]
+    mov rax, qword ptr [rcx+rdx*8]
+    ret
+kith_array_at ENDP
+
+kith_array_put PROC
+    cmp rdx, qword ptr [rcx]
+    jae kith_array_put_bad
+    mov rcx, qword ptr [rcx+8]
+    mov qword ptr [rcx+rdx*8], r8
+    mov rax, r8
+    ret
+kith_array_put_bad:
+    mov r8, r9
+    jmp kith_index_fail
+kith_array_put ENDP
+
+kith_index_fail PROC
+    sub rsp, 48h
+    mov qword ptr [rsp+20h], r8
+    mov rax, qword ptr [rcx]
+    mov qword ptr [rsp+28h], rax
+    mov rcx, rdx
+    call kith_string_from_int
+    mov qword ptr [rsp+30h], rax
+    mov rcx, qword ptr [rsp+28h]
+    call kith_string_from_int
+    mov qword ptr [rsp+38h], rax
+    mov rcx, qword ptr [rsp+20h]
+    lea rdx, kith_index_text_a
+    call kith_string_concat
+    mov rcx, rax
+    mov rdx, qword ptr [rsp+30h]
+    call kith_string_concat
+    mov rcx, rax
+    lea rdx, kith_index_text_b
+    call kith_string_concat
+    mov rcx, rax
+    mov rdx, qword ptr [rsp+38h]
+    call kith_string_concat
+    mov rcx, rax
+    lea rdx, kith_index_text_c
+    call kith_string_concat
+    mov rcx, rax
+    call kith_fail
+    int 3
+kith_index_fail ENDP
+
+)ASM" R"ASM(
 kith_array_reserve PROC
     push rbx
     push rsi
@@ -1520,7 +1575,8 @@ void MasmEmitter::emitStatement(const Function& function, const Stmt& statement)
                 code_ << "    mov rdx, rax\n"
                       << "    mov r8, qword ptr [rbp-" << tempOffset(function, 0) << "]\n"
                       << "    mov rcx, qword ptr [rbp-" << tempOffset(function, 1) << "]\n"
-                      << "    call kith_array_write\n";
+                      << "    lea r9, " << addString(placeName(statement.target->pos)) << "\n"
+                      << "    call kith_array_put\n";
                 break;
             }
             if (statement.target) {
@@ -2006,7 +2062,8 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 code_ << "    cvttsd2si rax, xmm0\n";
             code_ << "    mov rdx, rax\n"
                   << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
-                  << "    call kith_array_read\n";
+                  << "    lea r8, " << addString(placeName(expression.pos)) << "\n"
+                  << "    call kith_array_at\n";
             if (expression.type == ValueType::Float)
                 code_ << "    movq xmm0, rax\n";
             break;
@@ -2087,7 +2144,8 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                         code_ << "    cvttsd2si rax, xmm0\n";
                     code_ << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
                           << "    mov rdx, rax\n"
-                          << "    call kith_array_read\n";
+                          << "    lea r8, " << addString(placeName(expression.pos)) << "\n"
+                          << "    call kith_array_at\n";
                     if (expression.type == ValueType::Float)
                         code_ << "    movq xmm0, rax\n";
                 } else {
@@ -2106,7 +2164,8 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                     code_ << "    mov r8, rax\n"
                           << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
                           << "    mov rdx, qword ptr [rbp-" << tempOffset(function, depth + 1) << "]\n"
-                          << "    call kith_array_write\n";
+                          << "    lea r9, " << addString(placeName(expression.pos)) << "\n"
+                          << "    call kith_array_put\n";
                     if (elementType == ValueType::Float)
                         code_ << "    movq xmm0, rax\n";
                 }

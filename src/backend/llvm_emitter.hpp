@@ -10,9 +10,11 @@
 
 namespace kith {
 
+enum class EmitMode { Full, Program, Runtime };
+
 class LlvmEmitter {
 public:
-    std::string emit(const Program& program);
+    std::string emit(const Program& program, EmitMode mode = EmitMode::Full);
     bool hasError() const { return !error_.empty(); }
     const std::string& error() const { return error_; }
 
@@ -28,7 +30,7 @@ private:
     };
 
     void emitFunction(const Function& function);
-    std::string listSlot(const Value& list, const Value& index);
+    std::string listSlot(const Value& list, const Value& index, const SourcePos& pos);
     void emitStatements(const std::vector<StmtPtr>& statements);
     void emitStatement(const Stmt& statement);
     Value emitExpression(const Expr& expression);

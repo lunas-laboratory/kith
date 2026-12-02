@@ -342,10 +342,6 @@ ExprPtr literal(Expr& source) {
     return result;
 }
 
-std::string placeName(const SourcePos& pos) {
-    return std::filesystem::path(pos.file).filename().string() + ":" + std::to_string(pos.line);
-}
-
 void lower(ExprPtr& expression) {
     if (!expression) return;
     lower(expression->left);

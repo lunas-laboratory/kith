@@ -3,6 +3,7 @@
 #include "frontend/parser.hpp"
 #include "semantic/analyzer.hpp"
 #include "semantic/constants.hpp"
+#include "semantic/free.hpp"
 #include "semantic/linux_memory.hpp"
 #include "semantic/maps.hpp"
 #include "semantic/release.hpp"
@@ -10,12 +11,14 @@
 #include "optimizer/optimizer.hpp"
 #include "backend/masm_emitter.hpp"
 #include "backend/llvm_emitter.hpp"
+#include "backend/native.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -80,6 +83,27 @@ static fs::path compilerExecutable(const char* argv0) {
     if (!error) return self;
 #endif
     return fs::absolute(fs::u8path(argv0));
+}
+
+static void writeBuildMetadata(const char* argv0, const fs::path& outputPath,
+                               const std::string& backend, const std::string& optimizationLevel,
+                               const std::vector<std::string>& loadedFiles) {
+    const fs::path compilerPath = compilerExecutable(argv0);
+    std::error_code compilerCacheError;
+    const auto compilerTime = fs::last_write_time(compilerPath, compilerCacheError);
+    if (compilerCacheError) return;
+    fs::path metadataPath = outputPath;
+    metadataPath += ".kithmeta";
+    std::ofstream metadataFile(metadataPath, std::ios::binary | std::ios::trunc);
+    metadataFile << backend << '\n' << optimizationLevel << '\n'
+                 << compilerTime.time_since_epoch().count() << '\n'
+                 << loadedFiles.size() << '\n';
+    for (const auto& loaded : loadedFiles) {
+        std::error_code sourceCacheError;
+        const auto sourceTime = fs::last_write_time(loaded, sourceCacheError);
+        metadataFile << loaded << '\n'
+                     << (sourceCacheError ? 0 : sourceTime.time_since_epoch().count()) << '\n';
+    }
 }
 
 static std::string quoteArgument(const std::string& value) {
@@ -508,8 +532,28 @@ int main(int argc, char** argv) {
     std::string optimizationLevel = "O2";
     fs::path sourcePath;
     fs::path outputPath;
+    bool backendChosen = false;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
+        if (argument == "--emit-runtime") {
+            if (i + 1 >= argc) {
+                std::cerr << "[KITH] --emit-runtime requires an output path.\n";
+                return 2;
+            }
+            kith::Program stub;
+            kith::Function entry;
+            entry.name = "main";
+            stub.functions.push_back(std::move(entry));
+#if defined(_WIN32)
+            stub.modules["process"] = true;
+            stub.modules["draw"] = true;
+#endif
+            kith::LlvmEmitter emitter;
+            const std::string runtimeText = emitter.emit(stub, kith::EmitMode::Runtime);
+            std::ofstream runtimeFile(fs::u8path(argv[i + 1]), std::ios::binary);
+            runtimeFile << runtimeText;
+            return runtimeFile ? 0 : 2;
+        }
         if (argument == "--build") {
             build = true;
             if (i + 1 < argc) sourcePath = fs::u8path(argv[++i]);
@@ -528,6 +572,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
             backend = argv[++i];
+            backendChosen = true;
         } else if (argument == "--opt-level") {
             if (i + 1 >= argc) {
                 std::cerr << "[KITH] --opt-level requires O2 or O3.\\n";
@@ -542,10 +587,18 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (backend != "masm" && backend != "llvm") {
-        std::cerr << "[KITH] error: --backend must be 'masm' or 'llvm'.\n";
+#if defined(_WIN32)
+    const fs::path nativeRuntime = compilerExecutable(argv[0]).parent_path() / "kith-runtime-windows.obj";
+    if (!backendChosen && !keepAssembly && !keepLlvmIr && fs::exists(nativeRuntime)) backend = "native";
+#else
+    const fs::path nativeRuntime = compilerExecutable(argv[0]).parent_path() / "kith-runtime-linux.o";
+    if (!backendChosen && !keepLlvmIr && fs::exists(nativeRuntime)) backend = "native";
+#endif
+    if (backend != "masm" && backend != "llvm" && backend != "native") {
+        std::cerr << "[KITH] error: --backend must be 'native', 'llvm' or 'masm'.\n";
         return 2;
     }
+
 #if !defined(_WIN32)
     if (backend == "masm") {
         std::cerr << "[KITH] error: the MASM backend targets Windows only.\n"
@@ -646,8 +699,10 @@ int main(int argc, char** argv) {
     const std::size_t checkedFunctions = program.functions.size();
     kith::addLinuxMemory(program, diagnostics);
     kith::addMapRuntime(program, diagnostics);
+    kith::addFreeRuntime(program, diagnostics);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
+    kith::checkFreedUses(program, diagnostics);
     if (!diagnostics.hasErrors()) kith::lowerTogetherLoops(program, diagnostics);
     if (diagnostics.hasErrors()) {
         printDiagnostics(diagnostics, sources, absoluteSource);
@@ -670,6 +725,51 @@ int main(int argc, char** argv) {
     kith::lowerMaps(program);
     kith::Optimizer optimizer;
     optimizer.optimize(program);
+
+    if (backend == "native") {
+        if (outputPath.empty()) {
+            outputPath = sourcePath;
+#if defined(_WIN32)
+            outputPath.replace_extension(".exe");
+#else
+            outputPath.replace_extension("");
+#endif
+        }
+        if (outputPath.is_relative()) outputPath = fs::current_path() / outputPath;
+        outputPath = fs::absolute(outputPath);
+        std::error_code directoryError;
+        fs::create_directories(outputPath.parent_path(), directoryError);
+        std::cout << "[KITH] source    " << absoluteSource << "\n"
+                  << "[KITH] backend   Kith native x64 (own code generator and linker)\n";
+        kith::LlvmEmitter emitter;
+        const std::string programText = emitter.emit(program, kith::EmitMode::Program);
+        if (emitter.hasError()) {
+            std::cerr << "[KITH] code generation failed: " << emitter.error() << "\n";
+            return 1;
+        }
+        std::string nativeError;
+        kith::native::BuildTimes times;
+#if defined(_WIN32)
+        const auto platform = kith::native::Platform::Windows;
+#else
+        const auto platform = kith::native::Platform::Linux;
+#endif
+        if (!kith::native::buildExecutable(programText, nativeRuntime.string(), outputPath.string(),
+                                           nativeError, times, platform)) {
+            std::cerr << "[KITH] " << nativeError << "\n";
+            return 1;
+        }
+        writeBuildMetadata(argv[0], outputPath, backend, optimizationLevel, loadedFiles);
+        const auto elapsedMicros = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        const double total = elapsedMicros / 1000.0;
+        const double backendTime = times.parse + times.generate + times.link;
+        std::cout << std::fixed << std::setprecision(1)
+                  << "[KITH] success   " << outputPath.string() << "\n"
+                  << "[KITH] time      " << total << " ms (front end " << (total - backendTime)
+                  << ", code " << (times.parse + times.generate) << ", link " << times.link << ")\n";
+        return 0;
+    }
 
     if (outputPath.empty()) {
         outputPath = sourcePath;
@@ -761,24 +861,7 @@ int main(int argc, char** argv) {
     }
     fs::remove_all(tempDirectory, fsErr);
 
-    const fs::path compilerPath = compilerExecutable(argv[0]);
-    std::error_code compilerCacheError;
-    const auto compilerTime = fs::last_write_time(compilerPath, compilerCacheError);
-    if (!compilerCacheError) {
-        fs::path metadataPath = outputPath;
-        metadataPath += ".kithmeta";
-        std::ofstream metadataFile(metadataPath, std::ios::binary | std::ios::trunc);
-        metadataFile << backend << '\n' << optimizationLevel << '\n'
-                     << compilerTime.time_since_epoch().count() << '\n'
-                     << loadedFiles.size() << '\n';
-        for (const auto& loaded : loadedFiles) {
-            std::error_code sourceCacheError;
-            const auto sourceTime = fs::last_write_time(loaded, sourceCacheError);
-            metadataFile << loaded << '\n'
-                         << (sourceCacheError ? 0 : sourceTime.time_since_epoch().count())
-                         << '\n';
-        }
-    }
+    writeBuildMetadata(argv[0], outputPath, backend, optimizationLevel, loadedFiles);
 
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count();

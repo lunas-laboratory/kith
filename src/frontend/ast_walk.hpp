@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ast.hpp"
+#include <filesystem>
 
 namespace kith {
 template <typename Visit>
@@ -48,6 +49,10 @@ void visitAllExpressions(const std::vector<StmtPtr>& statements, Visit&& visit) 
 
 inline bool isPlainAssign(const Stmt& statement) {
     return statement.kind == Stmt::Kind::Assign && !statement.target && !statement.name.empty();
+}
+
+inline std::string placeName(const SourcePos& pos) {
+    return std::filesystem::path(pos.file).filename().string() + ":" + std::to_string(pos.line);
 }
 
 inline bool isSyntheticName(const std::string& name) {

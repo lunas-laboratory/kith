@@ -75,38 +75,56 @@ bool makesNewValue(const Program& program, const Expr& expression) {
 }
 
 ReleasePlanner::ReleasePlanner(const Program& program, const EffectTable& effects,
-                               const ResultOwnership& results, const Function& function)
-    : program_(program), effects_(effects), results_(results), function_(function) {}
+                               const ResultOwnership& results, const Function& function,
+                               const PlanBasis& basis)
+    : program_(program), effects_(effects), results_(results), function_(function),
+      scope_(basis.scope), liveness_(basis.liveness) {
+    plan_.variables = basis.variables;
+}
+
+PlanBasis preparePlan(const EffectTable& effects, const Function& function) {
+    PlanBasis basis;
+    RootScope& scope = basis.scope;
+    scope.function = &function;
+    for (const auto& name : function.slotNames)
+        if (!isGlobalVariable(function, name)) scope.names[name] = {};
+    for (std::size_t i = 0; i < function.parameters.size(); ++i)
+        scope.names[function.parameters[i]] = parameterReach(i);
+    for (std::size_t slot = 0; slot < function.slotNames.size(); ++slot) {
+        const std::string& name = function.slotNames[slot];
+        const Type& type = function.slotTypes[slot];
+        if (isGlobalVariable(function, name) || !livesInMemory(type)) continue;
+        OwnedVariable variable;
+        variable.type = type;
+        variable.own = kSharedRoot + 1 + slot * 2;
+        variable.inside = variable.own + 1;
+        variable.values.set(variable.own);
+        scope.names[name].self.set(variable.own);
+        scope.names[name].inside.set(variable.inside);
+        basis.variables[name] = variable;
+    }
+    effects.settleRoots(scope, function.body);
+    basis.liveness = findLiveness(function);
+    return basis;
+}
 
 ReleasePlan ReleasePlanner::plan() {
-    addVariables();
-    effects_.settleRoots(scope_, function_.body);
-    liveness_ = findLiveness(function_);
     addStatements(function_.body);
     while (settleOnce()) {}
     chooseReleases();
     return std::move(plan_);
 }
 
-void ReleasePlanner::addVariables() {
-    scope_.function = &function_;
-    for (const auto& name : function_.slotNames)
-        if (!isGlobalVariable(function_, name)) scope_.names[name] = {};
-    for (std::size_t i = 0; i < function_.parameters.size(); ++i)
-        scope_.names[function_.parameters[i]] = parameterReach(i);
-    for (std::size_t slot = 0; slot < function_.slotNames.size(); ++slot) {
-        const std::string& name = function_.slotNames[slot];
-        const Type& type = function_.slotTypes[slot];
-        if (isGlobalVariable(function_, name) || !livesInMemory(type)) continue;
-        OwnedVariable variable;
-        variable.type = type;
-        variable.own = kSharedRoot + 1 + slot * 2;
-        variable.inside = variable.own + 1;
-        variable.values.set(variable.own);
-        scope_.names[name].self.set(variable.own);
-        scope_.names[name].inside.set(variable.inside);
-        plan_.variables[name] = variable;
-    }
+const NameSet& ReleasePlanner::liveAfter(const Stmt* statement) const {
+    static const NameSet empty;
+    const auto found = liveness_.after.find(statement);
+    return found == liveness_.after.end() ? empty : found->second;
+}
+
+const NameSet& ReleasePlanner::liveDuring(const Stmt* statement) const {
+    static const NameSet empty;
+    const auto found = liveness_.during.find(statement);
+    return found == liveness_.during.end() ? empty : found->second;
 }
 
 void ReleasePlanner::addStatements(const std::vector<StmtPtr>& statements) {
@@ -268,7 +286,7 @@ bool ReleasePlanner::movesOut(const Expr& name) {
         conditional_.count(&name) || mentions(*current_, name.text) != 1)
         return false;
     const bool replaced = isPlainAssign(*current_) && current_->name == name.text;
-    if (!replaced && liveness_.after[current_].count(name.text)) return false;
+    if (!replaced && liveAfter(current_).count(name.text)) return false;
     plan_.moves[current_].insert(name.text);
     return true;
 }
@@ -389,12 +407,12 @@ void ReleasePlanner::chooseReleases() {
             !growsItself(statement->name, *statement->expression) &&
             (moved == plan_.moves.end() || !moved->second.count(statement->name)))
             plan_.assignments[statement] = depth(statement->name, statement,
-                statement->expression.get(), liveness_.after[statement]);
+                statement->expression.get(), liveAfter(statement));
         visitOwnExpressions(*statement, [&](const Expr& expression) {
             if (!isKeep(expression)) return;
             const std::string& name = expression.arguments[0]->text;
             plan_.temporaries[&expression] = depth(name, statement,
-                expression.arguments[1].get(), liveness_.during[statement]);
+                expression.arguments[1].get(), liveDuring(statement));
         });
         if (statement->kind != Stmt::Kind::Return || function_.name == "main") continue;
         for (const auto& [name, variable] : plan_.variables)
