@@ -914,7 +914,7 @@ The parts are written in this order, and each one is optional:
 | `<` `>` `^` | align left, right or in the middle of the width; numbers go right and text goes left when no alignment is given |
 | `#` | add `0x`, `0X`, `0b` or `0o` before hex, binary and octal digits |
 | `0` | fill the width with zeros after the sign instead of spaces |
-| width | the smallest number of characters, such as `8` |
+| width | the smallest number of characters, such as `8`; at most `4096` |
 | `,` | put a comma between every three digits of a whole part |
 | `.N` | `N` decimals for numbers (`0` to `18`); for text, cut it after `N` characters |
 | `x` `X` `b` `o` | whole numbers in lowercase hex, uppercase hex, binary or octal; negative numbers show their 64-bit pattern, like C |
@@ -974,6 +974,12 @@ again = string.join(words, " ")
 
 Lengths and offsets are bytes of the UTF-8 representation. Negative start or
 non-positive length yields `""`.
+
+Building text step by step is fast: when a loop only ever extends a text
+variable, with `text = "{text}..."` or `text = string.concat(text, ...)`, and
+reads it nowhere else in the loop, Kith collects the pieces in a growing
+buffer and assigns the text once after the loop. A hundred thousand pieces
+take milliseconds instead of copying the whole text every time.
 
 Each of these can also be called on the text itself, including on a text in
 quotes: `name.upper()`, `line.split(",")`, `"a-b".split("-")` and

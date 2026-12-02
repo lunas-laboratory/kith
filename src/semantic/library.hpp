@@ -12,8 +12,9 @@ FormatKind formatKind(std::int64_t flags);
 bool isListHelper(const std::string& name);
 bool isListMethod(const std::string& name);
 bool returnsFirstList(const Expr& call);
-bool isFormatProducer(const std::string& name);
+bool isFreshText(const std::string& name);
 ExprPtr buildFormatCall(Expr& call);
 void addLibraryRuntime(Program& program, Diagnostics& diagnostics);
+void buildTextInLoops(Program& program);
 void lowerLibraryCalls(Program& program);
 }

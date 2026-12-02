@@ -123,7 +123,8 @@ Invoke-KithCase "formats"  -Expected @("decimals: [3.14] [3] [3] [-0.00] [3.1415
                                        "percent: [25.6%] [100.000000%] [50%]",
                                        "text: [   hi] [  hi  ] [hel] [ab  |]",
                                        "large: [100000000000000000000.0] [123456789012345680]",
-                                       "row: tea       2.50", "row: cake     12.25", "loop: 16398")
+                                       "row: tea       2.50", "row: cake     12.25", "loop: 16398",
+                                       "built: 2000 56789 [abc 80000 3000")
 Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.500000000",
                                        "sep: 1000000", "bin: 15", "exp: 1500.000000000",
                                        "braces: {x}", "hex: KI")

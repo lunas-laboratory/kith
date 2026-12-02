@@ -275,7 +275,10 @@ bool Analyzer::checkLibraryCall(Function& function, const Expr& call, const Name
         std::string message = "This value cannot be formatted this way.";
         std::string hint = "Use .2 or % with numbers, x, X, b or o with whole numbers, and only "
             "a width, alignment or .N with text.";
-        if (type == ValueType::Float) {
+        if (isNumber(type.kind) && call.arguments[2]->integer > 18) {
+            message = "A number can show at most 18 decimals.";
+            hint = "Write .2 for two decimals, or any number of decimals up to .18.";
+        } else if (type == ValueType::Float) {
             message = "A decimal number cannot be shown as hex, binary, octal or whole digits.";
             hint = "Convert it first, for example {int(value):x}.";
         } else if (type == ValueType::String) {

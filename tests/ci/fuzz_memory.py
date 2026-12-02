@@ -421,6 +421,17 @@ class Generator:
         name = self.choose.choice([name for name in self.names
                                    if not name.startswith("item")])
         source, run = self.make(self.names[name])
+        if self.names[name] == TEXT and self.choose.random() < 0.3:
+            if self.choose.random() < 0.5:
+                line = f'    {name} = "{{{name}}}{{{source}}}"'
+            else:
+                line = f"    {name} = string.concat({name}, {source})"
+
+            def grow(scope):
+                if len(scope.get(name)) < 200:
+                    before = scope.get(name)
+                    scope.set(name, before + run(scope))
+            return [f"if string.length({name}) < 200 {{", line, "}"], grow
         return [f"{name} = {source}"], lambda scope: scope.set(name, run(scope))
 
     def change(self):
