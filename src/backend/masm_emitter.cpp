@@ -75,7 +75,6 @@ std::string MasmEmitter::emit(const Program& program) {
            << workerImports()
            << "EXTERN CloseHandle:PROC\n"
            << "EXTERN lstrlenA:PROC\n"
-           << "EXTERN lstrcmpA:PROC\n"
            << "EXTERN Sleep:PROC\n"
            << "EXTERN QueryPerformanceCounter:PROC\n"
            << "EXTERN QueryPerformanceFrequency:PROC\n"
@@ -1953,7 +1952,7 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
             emitExpression(function, *expression.left, depth);
             if (expression.text == "-") {
                 if (expression.left->type == ValueType::Float)
-                    code_ << "    xorpd xmm1, xmm1\n    subsd xmm1, xmm0\n    movapd xmm0, xmm1\n";
+                    code_ << "    pcmpeqd xmm1, xmm1\n    psllq xmm1, 63\n    xorpd xmm0, xmm1\n";
                 else
                     code_ << "    neg rax\n";
             } else if (expression.text == "!") {
@@ -2015,13 +2014,12 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                     expression.text == "<" || expression.text == "<=" ||
                     expression.text == ">" || expression.text == ">=";
                 if (comparison) {
-                    code_ << "    ucomisd xmm1, xmm0\n";
-                    if (expression.text == "==") code_ << "    sete al\n";
-                    else if (expression.text == "!=") code_ << "    setne al\n";
-                    else if (expression.text == "<") code_ << "    setb al\n";
-                    else if (expression.text == "<=") code_ << "    setbe al\n";
-                    else if (expression.text == ">") code_ << "    seta al\n";
-                    else if (expression.text == ">=") code_ << "    setae al\n";
+                    const bool flipped = expression.text == "<" || expression.text == "<=";
+                    code_ << (flipped ? "    ucomisd xmm0, xmm1\n" : "    ucomisd xmm1, xmm0\n");
+                    if (expression.text == "==") code_ << "    sete al\n    setnp cl\n    and al, cl\n";
+                    else if (expression.text == "!=") code_ << "    setne al\n    setp cl\n    or al, cl\n";
+                    else if (expression.text == "<" || expression.text == ">") code_ << "    seta al\n";
+                    else code_ << "    setae al\n";
                     code_ << "    movzx rax, al\n";
                 } else {
                     if (expression.text == "+") code_ << "    addsd xmm1, xmm0\n";
@@ -2621,14 +2619,6 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitExpression(function, *expression.arguments.front(), depth);
                 code_ << "    mov rcx, rax\n"
                       << "    call lstrlenA\n";
-            } else if (expression.text == "string.parse_int") {
-                emitExpression(function, *expression.arguments.front(), depth);
-                code_ << "    mov rcx, rax\n"
-                      << "    call kith_parse_int\n";
-            } else if (expression.text == "string.parse_float") {
-                emitExpression(function, *expression.arguments.front(), depth);
-                code_ << "    mov rcx, rax\n"
-                      << "    call kith_parse_float\n";
             } else if (expression.text == "string.compare") {
                 emitExpression(function, *expression.arguments[0], depth + 2);
                 code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
@@ -5816,20 +5806,23 @@ kith_input_line ENDP
 std::string MasmEmitter::stringRuntime() const {
     return R"ASM(
 kith_string_compare PROC
-    sub rsp, 28h
-    call lstrcmpA
-    cmp eax, 0
-    je kith_string_compare_zero
-    jl kith_string_compare_less
+    movzx eax, byte ptr [rcx]
+    movzx r8d, byte ptr [rdx]
+    cmp eax, r8d
+    jne kith_string_compare_differ
+    test eax, eax
+    jz kith_string_compare_zero
+    inc rcx
+    inc rdx
+    jmp kith_string_compare
+kith_string_compare_differ:
     mov eax, 1
-    jmp kith_string_compare_done
-kith_string_compare_less:
+    jae kith_string_compare_done
     mov rax, -1
-    jmp kith_string_compare_done
+    ret
 kith_string_compare_zero:
     xor eax, eax
 kith_string_compare_done:
-    add rsp, 28h
     ret
 kith_string_compare ENDP
 
@@ -5964,120 +5957,6 @@ kith_string_concat_fail:
     pop rbx
     ret
 kith_string_concat ENDP
-
-kith_parse_int PROC
-    push rsi
-    mov rsi, rcx
-    xor eax, eax
-    mov r9d, 1
-kith_parse_skip:
-    mov cl, byte ptr [rsi]
-    cmp cl, 32
-    je kith_parse_next
-    cmp cl, 9
-    je kith_parse_next
-    jmp kith_parse_sign
-kith_parse_next:
-    inc rsi
-    jmp kith_parse_skip
-kith_parse_sign:
-    cmp cl, 43
-    je kith_parse_signed
-    cmp cl, 45
-    jne kith_parse_digits
-    mov r9d, -1
-kith_parse_signed:
-    inc rsi
-kith_parse_digits:
-    mov cl, byte ptr [rsi]
-    sub cl, 48
-    cmp cl, 9
-    ja kith_parse_done
-    movzx ecx, cl
-    imul rax, rax, 10
-    add rax, rcx
-    inc rsi
-    jmp kith_parse_digits
-kith_parse_done:
-    test r9d, r9d
-    jns kith_parse_ok
-    neg rax
-kith_parse_ok:
-    pop rsi
-    ret
-kith_parse_int ENDP
-
-kith_parse_float PROC
-    push rbx
-    push rsi
-    mov rsi, rcx
-    xor eax, eax
-    xor ebx, ebx
-    mov r11, 1
-    xor r10d, r10d
-kith_parse_float_skip:
-    mov cl, byte ptr [rsi]
-    cmp cl, 32
-    je kith_parse_float_next
-    cmp cl, 9
-    je kith_parse_float_next
-    jmp kith_parse_float_sign
-kith_parse_float_next:
-    inc rsi
-    jmp kith_parse_float_skip
-kith_parse_float_sign:
-    cmp cl, 43
-    je kith_parse_float_signed
-    cmp cl, 45
-    jne kith_parse_float_whole
-    mov r10d, 1
-kith_parse_float_signed:
-    inc rsi
-kith_parse_float_whole:
-    mov cl, byte ptr [rsi]
-    sub cl, 48
-    cmp cl, 9
-    ja kith_parse_float_dot
-    movzx ecx, cl
-    imul rax, rax, 10
-    add rax, rcx
-    inc rsi
-    jmp kith_parse_float_whole
-kith_parse_float_dot:
-    cmp byte ptr [rsi], 46
-    jne kith_parse_float_done
-    inc rsi
-    xor r8d, r8d
-kith_parse_float_frac:
-    mov cl, byte ptr [rsi]
-    sub cl, 48
-    cmp cl, 9
-    ja kith_parse_float_done
-    inc rsi
-    cmp r8d, 18
-    jae kith_parse_float_frac
-    movzx ecx, cl
-    imul rbx, rbx, 10
-    add rbx, rcx
-    imul r11, r11, 10
-    inc r8d
-    jmp kith_parse_float_frac
-kith_parse_float_done:
-    cvtsi2sd xmm0, rax
-    cvtsi2sd xmm1, rbx
-    cvtsi2sd xmm2, r11
-    divsd xmm1, xmm2
-    addsd xmm0, xmm1
-    test r10d, r10d
-    jz kith_parse_float_ok
-    mov rax, 08000000000000000h
-    movq xmm1, rax
-    xorpd xmm0, xmm1
-kith_parse_float_ok:
-    pop rsi
-    pop rbx
-    ret
-kith_parse_float ENDP
 
 kith_string_slice PROC
     push rbx
@@ -7060,12 +6939,18 @@ kith_math_max_i64_done:
 kith_math_max_i64 ENDP
 
 kith_math_min_f64 PROC
+    ucomisd xmm1, xmm1
+    jp kith_math_min_f64_done
     minsd xmm0, xmm1
+kith_math_min_f64_done:
     ret
 kith_math_min_f64 ENDP
 
 kith_math_max_f64 PROC
+    ucomisd xmm1, xmm1
+    jp kith_math_max_f64_done
     maxsd xmm0, xmm1
+kith_math_max_f64_done:
     ret
 kith_math_max_f64 ENDP
 
@@ -7104,7 +6989,14 @@ kith_math_ceil PROC
 kith_math_ceil ENDP
 
 kith_math_round PROC
-    roundsd xmm0, xmm0, 0
+    movq rax, xmm0
+    mov rdx, 8000000000000000h
+    and rax, rdx
+    mov rdx, 3FDFFFFFFFFFFFFFh
+    or rax, rdx
+    movq xmm1, rax
+    addsd xmm0, xmm1
+    roundsd xmm0, xmm0, 3
     ret
 kith_math_round ENDP
 
@@ -7138,10 +7030,50 @@ kith_math_copy_sign PROC
 kith_math_copy_sign ENDP
 
 kith_math_hypot PROC
+    movq rax, xmm0
+    btr rax, 63
+    movq xmm0, rax
+    movq rax, xmm1
+    btr rax, 63
+    movq xmm1, rax
+    ucomisd xmm0, xmm1
+    ja kith_hypot_ordered
+    movapd xmm2, xmm0
+    movapd xmm0, xmm1
+    movapd xmm1, xmm2
+kith_hypot_ordered:
+    ucomisd xmm0, xmm0
+    jp kith_hypot_plain
+    mov rax, 5F138D352E5096AFh
+    movq xmm2, rax
+    ucomisd xmm0, xmm2
+    ja kith_hypot_scaled
+    mov rax, 20CA2FE76A3F9475h
+    movq xmm2, rax
+    ucomisd xmm0, xmm2
+    jb kith_hypot_scaled
+kith_hypot_plain:
     mulsd xmm0, xmm0
     mulsd xmm1, xmm1
     addsd xmm0, xmm1
     sqrtsd xmm0, xmm0
+    ret
+kith_hypot_scaled:
+    xorpd xmm2, xmm2
+    ucomisd xmm0, xmm2
+    je kith_hypot_done
+    mov rax, 7FF0000000000000h
+    movq xmm2, rax
+    ucomisd xmm0, xmm2
+    je kith_hypot_done
+    divsd xmm1, xmm0
+    mulsd xmm1, xmm1
+    mov rax, 3FF0000000000000h
+    movq xmm2, rax
+    addsd xmm1, xmm2
+    sqrtsd xmm1, xmm1
+    mulsd xmm0, xmm1
+kith_hypot_done:
     ret
 kith_math_hypot ENDP
 

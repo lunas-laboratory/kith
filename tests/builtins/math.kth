@@ -13,3 +13,8 @@ zero = compiler.black_box(0.0)
 output.line("{zero / zero} {1.0 / zero} {-1.0 / zero} {math.pow(-8.0, 0.5)} {math.pow(0.0, -1.0)}")
 output.line("{1e20} {-2.5e30} {-0.0}")
 output.line(123456789012345678901.0)
+output.line("{math.hypot(1e200, 1e200) > 1.4e200} {math.hypot(1e-200, 1e-200) > 1.4e-200} {math.hypot(-5, 12)} {math.hypot(0.0, 0.0)}")
+nothing = compiler.black_box(0.0)
+missing = nothing / nothing
+output.line("{math.round(2.5)} {math.round(-2.5)} {math.round(0.49999999999999994)} {math.max(1.0, missing)} {math.min(missing, 2.0)} {-nothing}")
+output.line("{missing == missing} {missing != missing} {missing < 1.0} {missing >= 1.0} {1.0 > missing} {missing <= missing}")

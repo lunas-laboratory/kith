@@ -12,3 +12,6 @@ output.line("[{string.trim("  a b  ")}] {string.compare("a", "b")} {string.compa
 output.line("[{string.slice(text, 6, 99)}] [{string.slice(text, 20, 2)}] [{string.slice(text, -1, 2)}] {string.concat("a", "b")}")
 letters = string.chars("abc")
 output.line("{letters.length} {letters[0]}{letters[2]} {string.join(string.split("a,b,,c", ","), "|")} {string.lines("").length}")
+output.line("{string.parse_int("99999999999999999999")} {string.parse_int("-99999999999999999999")} {string.parse_int("9223372036854775807")} {"  -42x".parse_int()}")
+output.line("{string.parse_float("1.5e3")} {string.parse_float("-2E-2")} {string.parse_float("6.02214076e23")} {string.parse_float("inf")} {string.parse_float("-NaN")} {string.parse_float("12.5e")} {string.parse_float("100000000000000000000")}")
+output.line("{"a" < "B"} {"Z" < "a"} {string.compare("apple", "Banana")} {"co-op" == "coop"} {"é" > "z"}")

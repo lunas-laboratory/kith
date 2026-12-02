@@ -969,8 +969,8 @@ again = string.join(words, " ")
 | `string.from_int(n)` / `string.from_float(x)` | decimal text, same digits as interpolation (`3.5` → `"3.500000000"`) |
 | `array.slice(a, start, len)` | new array with at most `len` elements from `start`; out-of-range → empty |
 | `string.concat(a, b)` | new heap string `a` then `b` |
-| `string.parse_int(text)` | leading blanks, optional sign, then digits; stops at the first other byte; `0` when there are no digits |
-| `string.parse_float(text)` | same shape with one optional fraction (`[.digits]`); `0.0` when there are no digits |
+| `string.parse_int(text)` | leading blanks, optional sign, then digits; stops at the first other byte; `0` when there are no digits; numbers beyond the 64-bit range give the nearest limit |
+| `string.parse_float(text)` | the same, with an optional fraction and exponent such as `-1.5e-3` or `2E10`; `inf`, `-inf` and `nan` in any case; `0.0` when there are no digits |
 
 Lengths and offsets are bytes of the UTF-8 representation. Negative start or
 non-positive length yields `""`.
