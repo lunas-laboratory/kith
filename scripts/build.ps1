@@ -68,15 +68,17 @@ if (Test-Path $Clang) {
     $RuntimeIr = Join-Path ([System.IO.Path]::GetTempPath()) "kith-runtime.ll"
     & $Output --emit-runtime $RuntimeIr
     if ($LASTEXITCODE -eq 0) {
-        & $Clang -target x86_64-pc-windows-msvc -Wno-override-module -mno-stack-arg-probe -msse4.1 `
-            -ffunction-sections -fdata-sections -x ir -O2 -c $RuntimeIr -o $RuntimeObject
+        & $Clang '-target' 'x86_64-pc-windows-msvc' '-Wno-override-module' '-mno-stack-arg-probe' '-msse4.1' `
+            '-ffunction-sections' '-fdata-sections' '-x' 'ir' '-O2' '-c' $RuntimeIr '-o' $RuntimeObject
+        if ($LASTEXITCODE -ne 0) { Remove-Item $RuntimeObject -ErrorAction SilentlyContinue }
     }
+    $global:LASTEXITCODE = 0
     Remove-Item $RuntimeIr -ErrorAction SilentlyContinue
 }
 if (Test-Path $RuntimeObject) {
     Write-Host "Built $RuntimeObject" -ForegroundColor Green
 } else {
-    Write-Host "Clang was not found, so programs are built with the MASM backend." -ForegroundColor Yellow
+    Write-Host "The Kith runtime could not be built (clang is missing or failed), so programs are built with the MASM backend." -ForegroundColor Yellow
 }
 
 $EnvironmentKey = Get-Item "HKCU:\Environment"
