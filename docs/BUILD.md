@@ -50,7 +50,7 @@ night with more random programs. They need Python 3 and run locally too:
 |---------|----------------|
 | `python3 tests/ci/coverage.py` | every built-in function is called by a test program and every error code has a broken program |
 | `python3 tests/ci/diagnostics.py` | every program in `tests/diagnostics.txt` fails with its error code, a position and a hint |
-| `python3 tests/ci/builtins.py` | `tests/builtins/*.kth` print exactly what their `.out` files say (Windows-only modules must be rejected elsewhere) |
+| `python3 tests/ci/builtins.py` | `tests/builtins/*.kth` print exactly what their `.out` files say |
 | `python3 tests/ci/process.py` | reading, changing and stopping another running program |
 | `python3 tests/ci/fuzz_maps.py 1 50` | random map programs against Python (first seed, count) |
 | `python3 tests/ci/fuzz_nested.py 1 50` | random lists, maps and structs inside each other against Python |

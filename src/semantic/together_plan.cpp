@@ -460,8 +460,12 @@ void LoopPlanner::checkContentChanges() {
             change.container->type == ValueType::Array &&
             change.container->kind == Expr::Kind::Name && !private_.count(change.container->text) &&
             !combined_.count(change.container->text);
+        const std::string row = ownSlot ? std::string() : ownRow(change);
         if (ownSlot) {
             slotLists_.insert(change.container->text);
+        } else if (!row.empty()) {
+            slotLists_.insert(row);
+            rowLists_.insert(row);
         } else if (!change.through.empty()) {
             fail(change.pos, "K262",
                  "'" + change.through + "' changes the contents of " + described(change.container) +
@@ -470,8 +474,9 @@ void LoopPlanner::checkContentChanges() {
         } else {
             fail(change.pos, "K262",
                  "Several rounds would change " + described(change.container) + " at the same time.",
-                 "Each round may only fill its own slot, such as list[i] = value with the loop's "
-                 "counter i. To collect results, write list = array.push(list, value).");
+                 "Each round may only change its own slot, such as list[i] = value or "
+                 "grid[i][x] = value with the loop's counter i. To collect results, write "
+                 "list = array.push(list, value).");
         }
     }
     for (const auto& list : slotLists_) checkSlotAccess(list);
@@ -659,7 +664,57 @@ bool LoopPlanner::mayHold(const Type& type, const Type& wanted, NameSet& seen) c
     return false;
 }
 
+std::string LoopPlanner::ownRow(const ContentChange& change) const {
+    if (!change.through.empty() || !change.container) return {};
+    const Expr& container = *change.container;
+    if (container.kind != Expr::Kind::Index || !container.left ||
+        container.left->kind != Expr::Kind::Name || !isContainer(container.type.kind))
+        return {};
+    const std::string& list = container.left->text;
+    if (container.left->type != ValueType::Array || !isVariable(list) || private_.count(list) ||
+        combined_.count(list))
+        return {};
+    return list;
+}
+
+void LoopPlanner::checkRows(const std::string& list) {
+    const Type type = variableType(function_, list);
+    const Type row = type.elementType();
+    plan_.overlaps.push_back({Overlap::Kind::RowRepeats, list, {}});
+    NameSet others;
+    for (const auto& [other, usage] : usage_)
+        if (usage.writes == 0) others.insert(other);
+    const auto check = [&](const Function& source, const std::string& other) {
+        if (other == list || startsWith(other, kMapStart)) return;
+        const Type known = variableType(source, other);
+        NameSet seen;
+        if (known == row && sameContents(known, row)) {
+            plan_.overlaps.push_back({Overlap::Kind::RowHolds, list, other});
+        } else if (known == type && sameContents(known, type)) {
+            plan_.overlaps.push_back({Overlap::Kind::RowShares, list, other});
+        } else if (mayHold(known, row, seen) && reported_.insert(other).second) {
+            fail(loop_.pos, "K262",
+                 "'" + other + "' holds data that could also be a row of '" + list +
+                     "', which this loop is changing.",
+                 "Store the parts you need in plain variables before the loop.");
+        }
+    };
+    for (const auto& other : others) check(function_, other);
+    const Function* script = nullptr;
+    for (const auto& function : program_.functions)
+        if (function.topLevel) script = &function;
+    if (!script) return;
+    visitAllExpressions(loop_.body, [&](const Expr& expression) {
+        if (expression.kind != Expr::Kind::Call) return;
+        const Effects* callee = effects_.effects(expression.text);
+        if (!callee) return;
+        for (const auto& other : callee->readsGlobals)
+            if (others.insert(other).second) check(*script, other);
+    });
+}
+
 void LoopPlanner::findOverlaps() {
+    for (const auto& list : rowLists_) checkRows(list);
     for (const auto& list : slotLists_)
         checkOverlap(list, variableType(function_, list), Overlap::Kind::Same);
     for (const auto& variable : plan_.merged)

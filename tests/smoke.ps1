@@ -83,7 +83,8 @@ Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "
 Invoke-KithCase "free"     -Expected @("grid: 6 r1c2", "names: a1 new c3", "ages: 9 4", "pet: rex2 c",
     "text freed twice", "together: 20000", "rounds: 14000")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3",
-                                       "maps: 996 997 999001 1000002 668 <2581", "one list: 601 1 135450")
+                                       "maps: 996 997 999001 1000002 668 <2581", "one list: 601 1 135450",
+                                       "grid: 10206 65 5 40068 4")
 
 $SingleSource = Join-Path $BuildDirectory "together_single.kth"
 $SingleProgram = Join-Path $BuildDirectory "together_single.exe"

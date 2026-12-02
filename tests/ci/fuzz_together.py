@@ -8,11 +8,13 @@ SAFE = [
     "s += {}", "s -= {}", "pr *= ({} | 1)", "bo |= {}", "bx ^= {}", "hi = math.max(hi, {})",
     "lo = math.min({}, lo)", "li = array.push(li, {})", "last = {}", "tmp = {}", "sl[i] = {}",
     "sl[i] += {}", "hf += helper({})", "s = {} + s", "sh[i + 2] = {}", "s += lookup.get({} & 7, 3)",
+    "gr[i][({}) & 3] += 1", "gr[i][2] = {}", "gr[i] = array.push(gr[i], {})", "s += gr[i][1] * ({})",
 ]
 UNSAFE = [
     "s += s", "last = last + {}", "sl[i + 1] = {}", "bump({})", "li = array.push(li, s)",
     "lookup.remove({} & 7)", "s += counts.get(3, 1)", "counts[{} & 7] = counts.get(1, 5) + 1",
     "touch(sl, {})", "other[i] = sl[i] + {}", "dup[i] = other[i + 1] + {}", "lookup[i] = {}",
+    "gr[i + 1][0] = {}", "gr[0][1] = {}", "s += gr[i + 1][2] + {}",
 ]
 MAPS = {
     "counts": ["counts[{} & 15] = counts.get({} & 15, 5) + i",
@@ -87,6 +89,11 @@ for v in sh {
 }
 for v in rows {
     z = z * 31 + v
+}
+for row in gr {
+    for v in row {
+        z = z * 31 + v
+    }
 }
 for v in other {
     z = z * 31 + v
@@ -165,7 +172,11 @@ class Generator:
         lists = (f"inp = array({rounds} + 1)\nfor q = 0 to {rounds} {{\n"
                  f"    inp[q] = (q * 7919) % 101\n}}\nsl = array({rounds} + 4)\n"
                  f"sh = array({rounds} + 4)\nrows = array({rounds} * 4 + 4)\n"
-                 f"other = array({rounds} + 4, 2)\ndup = other\nbump(0)\ntouch(sl, 0)\n")
+                 f"other = array({rounds} + 4, 2)\ndup = other\nbump(0)\ntouch(sl, 0)\n"
+                 f"gr = array({rounds} + 4, [])\nfor q = 0 to {rounds} + 4 {{\n"
+                 f"    gr[q] = array(4, q)\n}}\n")
+        if self.choose.random() < 0.25:
+            lists += "gr[1] = gr[0]\n"
         first = "[1]"
         second = "[2]"
         if self.choose.random() < 0.4:

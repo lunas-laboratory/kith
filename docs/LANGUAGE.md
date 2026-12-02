@@ -302,23 +302,36 @@ loop in these forms:
 | changes to a map, see [Maps in together loops](#maps-in-together-loops) | combined for each key |
 | `list[i] = x` | each round fills its own slot |
 | `grid[y * width + x] = v` inside `for x = 0 to width` | each round fills its own row |
+| `grid[y][x] = v`, `pets[i].age += 1`, `rows[y] = array.push(rows[y], v)` | each round changes its own row or struct |
 
-To build a list of lists, make each row inside its round and store it at the
-end:
+A round may also change what is inside its own slot: the row of a grid, or
+the fields of a struct in a list.
 
 ~~~kith
-grid = array(height, [])
-for y = 0 to height together {
-    row = []
+for y = 1 to height - 1 together {
     for x = 0 to width {
-        row = array.push(row, x * y)
+        next[y][x] = old[y - 1][x] + old[y + 1][x]
     }
-    grid[y] = row
+}
+
+for i = 0 to pets.length together {
+    pets[i].age += 1
+}
+
+for y = 0 to height together {
+    rows[y] = array.push(rows[y], y)
 }
 ~~~
 
-Changing `grid[y][x]` directly is rejected (K262), because two slots of
-`grid` could hold the same row.
+Every other use of `next` in the loop must use the same row, `next[y]`; to
+look at neighbours, read from a second grid such as `old`. Changing a deeper
+level, such as `cubes[y][x][z] = v`, or changing a row inside a called
+function is rejected (K262).
+
+Kith checks at the start of the loop that no row appears twice in the grid,
+as with `array(height, row)`, and that no other variable the loop reads is
+one of its rows or shares one. If that is not the case, the loop runs as a
+normal loop, with the same result.
 
 `list[i + 2]`, `list[start + i]` and `pixels[i * 3 + 1]` are slots too, as
 long as the loop uses one such pattern for that list.
@@ -873,10 +886,16 @@ The timer's physical resolution depends on Windows and the hardware; more decima
 
 ## Draw and color
 
-Import with `#use draw`. The module is only available when building for
-Windows. Drawing goes to a transparent top-most overlay. The hot
-path keeps colors as packed `AARRGGBB` integers — no heap, no string parse at
-draw time.
+Import with `#use draw`. It works on Windows and Linux. Drawing goes to a
+transparent top-most overlay that mouse clicks pass through. The hot path keeps
+colors as packed `AARRGGBB` integers — no heap, no string parse at draw time.
+
+On Linux the overlay is an X11 window, so it also works on Wayland desktops
+that run Xwayland. Kith loads `libX11` when the program first draws, so
+programs that do not draw never need it. The overlay is only see-through when
+a compositor is running, which every common desktop does. When there is no X
+display or no 32-bit visual, `draw.begin()` prints why and returns `0`, and
+drawing does nothing.
 
 ### Color forms
 
@@ -911,8 +930,9 @@ draw.present()
 ~~~
 
 `draw.begin()` clears the overlay to transparent. Circles and lines write into
-an off-screen DIB (midpoint / Bresenham). `draw.present()` pushes that buffer
-once with `UpdateLayeredWindow`. Batch every shape for a frame between `begin`
+an off-screen buffer (midpoint / Bresenham). `draw.present()` shows that
+buffer at once: with `UpdateLayeredWindow` on Windows and `XPutImage` on
+Linux. Batch every shape for a frame between `begin`
 and `present` — that is the fast path. Calling present per shape forces a full
 screen update each time and is deliberately not the default style.
 
@@ -929,7 +949,11 @@ h = draw.height()
 ~~~
 
 Each `draw.begin()` repositions and resizes the overlay to that client rectangle.
-`sleep` pumps window messages while waiting so the overlay does not freeze.
+`draw.target` finds a window whose title contains the text on Linux and has
+exactly that title on Windows. On Linux, `draw.attach` finds the window
+through its `_NET_WM_PID`, which GTK, Qt, SDL and most other toolkits set.
+On Windows, `sleep` pumps window messages while waiting so the overlay does
+not freeze.
 
 ### ESP helpers
 

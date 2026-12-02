@@ -9088,7 +9088,11 @@ kith_draw_project PROC
     mov rax, 3FE0000000000000h
     movq xmm2, rax
     mulsd xmm0, xmm2
-    movsd xmm2, xmm0
+    mov eax, dword ptr [kith_draw_height]
+    cvtsi2sd xmm2, eax
+    mov rax, 3FE0000000000000h
+    movq xmm1, rax
+    mulsd xmm2, xmm1
     mov rax, 3FF0000000000000h
     movq xmm1, rax
     addsd xmm1, xmm3

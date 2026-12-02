@@ -664,10 +664,10 @@ for i = 0 to 100 together {
 }
 
 === K262
-row = [0]
+row = [[0]]
 grid = [row, row]
 for i = 0 to 2 together {
-    grid[i][0] = i
+    grid[i][0][0] = i
 }
 
 === K262
