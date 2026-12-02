@@ -701,9 +701,196 @@ func _kith_fmt_text(text, flags, limit, width) {
 }
 )KITH";
 
+const char* const kNumberRuntime = R"KITH(
+func _kith_text_start(text) {
+    at = text
+    while memory.read8(at) == 32 || memory.read8(at) == 9 {
+        at += 1
+    }
+    return at
+}
+
+func _kith_text_int(text) {
+    at = _kith_text_start(text)
+    negative = 0
+    first = memory.read8(at)
+    if first == 43 || first == 45 {
+        negative = first == 45
+        at += 1
+    }
+    value = 0
+    cap = 7 + negative
+    while true {
+        digit = memory.read8(at) - 48
+        if digit < 0 || digit > 9 {
+            break
+        }
+        if value < -922337203685477580 || (value == -922337203685477580 && digit > cap) {
+            if negative {
+                return -9223372036854775807 - 1
+            }
+            return 9223372036854775807
+        }
+        value = value * 10 - digit
+        at += 1
+    }
+    if negative {
+        return value
+    }
+    return -value
+}
+
+func _kith_text_word(at, word) {
+    i = 0
+    while memory.read8(word + i) != 0 {
+        if (memory.read8(at + i) | 32) != memory.read8(word + i) {
+            return 0
+        }
+        i += 1
+    }
+    return 1
+}
+
+func _kith_scale_ten(mantissa, exponent) {
+    value = float(mantissa)
+    if exponent == 0 || mantissa == 0 {
+        return value
+    }
+    if exponent > 22 && exponent <= 37 {
+        widened = mantissa
+        extra = exponent - 22
+        while extra > 0 && widened < 900719925474099 {
+            widened *= 10
+            extra -= 1
+        }
+        if extra == 0 {
+            return float(widened) * 10000000000000000000000.0
+        }
+    }
+    if mantissa < 9007199254740992 && exponent >= -22 && exponent <= 22 {
+        power = 1.0
+        repeat math.abs(exponent) {
+            power *= 10.0
+        }
+        if exponent > 0 {
+            return value * power
+        }
+        return value / power
+    }
+    while exponent > 22 {
+        value *= 10000000000000000000000.0
+        exponent -= 22
+    }
+    while exponent < -22 {
+        value /= 10000000000000000000000.0
+        exponent += 22
+    }
+    power = 1.0
+    repeat math.abs(exponent) {
+        power *= 10.0
+    }
+    if exponent > 0 {
+        return value * power
+    }
+    return value / power
+}
+
+func _kith_text_float(text) {
+    at = _kith_text_start(text)
+    negative = 0
+    first = memory.read8(at)
+    if first == 43 || first == 45 {
+        negative = first == 45
+        at += 1
+    }
+    mantissa = 0
+    kept = 0
+    exponent = 0
+    seen = 0
+    while true {
+        digit = memory.read8(at) - 48
+        if digit < 0 || digit > 9 {
+            break
+        }
+        seen = 1
+        if kept < 18 {
+            mantissa = mantissa * 10 + digit
+            if mantissa != 0 {
+                kept += 1
+            }
+        } else {
+            exponent += 1
+        }
+        at += 1
+    }
+    if memory.read8(at) == 46 {
+        at += 1
+        while true {
+            digit = memory.read8(at) - 48
+            if digit < 0 || digit > 9 {
+                break
+            }
+            seen = 1
+            if kept < 18 {
+                mantissa = mantissa * 10 + digit
+                if mantissa != 0 {
+                    kept += 1
+                }
+                exponent -= 1
+            }
+            at += 1
+        }
+    }
+    value = 0.0
+    if seen == 0 {
+        zero = 0.0
+        if _kith_text_word(at, _kith.bits("inf")) {
+            value = 1.0 / zero
+        } elif _kith_text_word(at, _kith.bits("nan")) {
+            value = zero / zero
+        }
+    } else {
+        letter = memory.read8(at) | 32
+        if letter == 101 {
+            look = at + 1
+            sign = 1
+            mark = memory.read8(look)
+            if mark == 43 || mark == 45 {
+                if mark == 45 {
+                    sign = -1
+                }
+                look += 1
+            }
+            power = 0
+            found = 0
+            while true {
+                digit = memory.read8(look) - 48
+                if digit < 0 || digit > 9 {
+                    break
+                }
+                found = 1
+                if power < 100000 {
+                    power = power * 10 + digit
+                }
+                look += 1
+            }
+            if found {
+                exponent += sign * power
+            }
+        }
+        value = _kith_scale_ten(mantissa, exponent)
+    }
+    if negative {
+        return -value
+    }
+    return value
+}
+)KITH";
+
 bool isLibraryFunction(const std::string& name) {
     return name.rfind("_kith_list_", 0) == 0 || name.rfind("_kith_sort_", 0) == 0 ||
-        name.rfind("_kith_fmt_", 0) == 0 || name == "_kith_text_order";
+        name.rfind("_kith_fmt_", 0) == 0 || name.rfind("_kith_text_", 0) == 0 ||
+        name == "_kith_scale_ten";
 }
 
 ExprPtr integer(std::int64_t value, const SourcePos& pos) {
@@ -785,6 +972,13 @@ ExprPtr lowerListCall(Expr& expression) {
         passed.push_back(text(placeName(pos), pos));
         return wrap("_kith.value", list,
                     call("_kith_list_insert", ValueType::Integer, pos, std::move(passed)));
+    }
+    if ((name == "string.parse_int" || name == "string.parse_float") && arguments.size() == 1) {
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.bits", ValueType::Integer, std::move(arguments[0])));
+        const bool whole = name == "string.parse_int";
+        return call(whole ? "_kith_text_int" : "_kith_text_float",
+                    whole ? ValueType::Integer : ValueType::Float, pos, std::move(passed));
     }
     if (name == "array.pop" && arguments.size() == 2) {
         const Type item = expression.type;
@@ -944,17 +1138,21 @@ ExprPtr buildFormatCall(Expr& format) {
 void addLibraryRuntime(Program& program, Diagnostics& diagnostics) {
     bool lists = false;
     bool formats = false;
+    bool numbers = false;
     for (const auto& function : program.functions)
         visitAllExpressions(function.body, [&](const Expr& expression) {
             if (expression.kind != Expr::Kind::Call) return;
             const std::string& name = expression.text;
             formats = formats || name == "_kith.format";
+            numbers = numbers || name == "string.parse_int" || name == "string.parse_float" ||
+                name == ".parse_int" || name == ".parse_float";
             lists = lists || isListHelper(name) || name == "map.has" ||
                 (name == "array.pop" && expression.arguments.size() == 2) ||
                 (!name.empty() && name[0] == '.');
         });
     if (lists) appendRuntime(program, "<list>", kListRuntime, diagnostics);
     if (formats) appendRuntime(program, "<format>", kFormatRuntime, diagnostics);
+    if (numbers) appendRuntime(program, "<number>", kNumberRuntime, diagnostics);
 }
 
 void lowerLibraryCalls(Program& program) {

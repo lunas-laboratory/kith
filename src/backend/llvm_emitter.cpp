@@ -108,7 +108,6 @@ std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
         << "declare i32 @SetFilePointerEx(ptr, i64, ptr, i32)\n"
         << "declare i32 @CloseHandle(ptr)\n"
         << "declare i32 @lstrlenA(ptr)\n"
-        << "declare i32 @lstrcmpA(ptr, ptr)\n"
         << "declare void @Sleep(i32)\n"
         << "declare void @AcquireSRWLockExclusive(ptr)\n"
         << "declare void @ReleaseSRWLockExclusive(ptr)\n"
@@ -450,6 +449,31 @@ entry:
     if (portableTarget())
         out << "@kith_process_records = internal global [192 x i64] zeroinitializer, align 8\n"
             << posixRuntime() << "\n";
+    else
+        out << "define internal i32 @kith_byte_order(ptr %left, ptr %right) {\n"
+            << "entry:\n"
+            << "  br label %loop\n"
+            << "loop:\n"
+            << "  %at = phi i64 [ 0, %entry ], [ %next, %step ]\n"
+            << "  %left.at = getelementptr inbounds i8, ptr %left, i64 %at\n"
+            << "  %right.at = getelementptr inbounds i8, ptr %right, i64 %at\n"
+            << "  %a = load i8, ptr %left.at, align 1\n"
+            << "  %b = load i8, ptr %right.at, align 1\n"
+            << "  %same = icmp eq i8 %a, %b\n"
+            << "  br i1 %same, label %check, label %differ\n"
+            << "check:\n"
+            << "  %ended = icmp eq i8 %a, 0\n"
+            << "  br i1 %ended, label %equal, label %step\n"
+            << "step:\n"
+            << "  %next = add i64 %at, 1\n"
+            << "  br label %loop\n"
+            << "equal:\n"
+            << "  ret i32 0\n"
+            << "differ:\n"
+            << "  %less = icmp ult i8 %a, %b\n"
+            << "  %order = select i1 %less, i32 -1, i32 1\n"
+            << "  ret i32 %order\n"
+            << "}\n\n";
     out << runtimeFunctions() << "\n";
     out << commandRuntime() << "\n";
     out << workerRuntime() << "\n";
@@ -1712,18 +1736,6 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 body_ << "  " << length32 << " = call i32 @lstrlenA(ptr " << text.operand << ")\n"
                       << "  " << length << " = zext i32 " << length32 << " to i64\n";
                 return {length, ValueType::Integer};
-            }
-            if (name == "string.parse_int") {
-                Value text = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
-                const std::string result = newValue();
-                body_ << "  " << result << " = call i64 @kith_parse_int(ptr " << text.operand << ")\n";
-                return {result, ValueType::Integer};
-            }
-            if (name == "string.parse_float") {
-                Value text = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
-                const std::string result = newValue();
-                body_ << "  " << result << " = call double @kith_parse_float(ptr " << text.operand << ")\n";
-                return {result, ValueType::Float};
             }
             if (name == "string.compare") {
                 Value left = castValue(emitExpression(*expression.arguments[0]), ValueType::String);
@@ -3852,53 +3864,6 @@ finish:
   ret void
 }
 
-define internal i64 @kith_parse_int(ptr %text) {
-entry:
-  br label %skip
-skip:
-  %ptr = phi ptr [ %text, %entry ], [ %step.ptr, %skip.step ]
-  %ch = load i8, ptr %ptr, align 1
-  %is.space = icmp eq i8 %ch, 32
-  %is.tab = icmp eq i8 %ch, 9
-  %blank = or i1 %is.space, %is.tab
-  br i1 %blank, label %skip.step, label %sign
-skip.step:
-  %step.ptr = getelementptr inbounds i8, ptr %ptr, i64 1
-  br label %skip
-sign:
-  %is.plus = icmp eq i8 %ch, 43
-  br i1 %is.plus, label %after.sign, label %check.minus
-check.minus:
-  %is.minus = icmp eq i8 %ch, 45
-  br i1 %is.minus, label %neg.sign, label %no.sign
-neg.sign:
-  br label %after.sign
-no.sign:
-  br label %after.sign
-after.sign:
-  %neg = phi i1 [ false, %sign ], [ true, %neg.sign ], [ false, %no.sign ]
-  %bump = phi i64 [ 1, %sign ], [ 1, %neg.sign ], [ 0, %no.sign ]
-  %digits.ptr = getelementptr inbounds i8, ptr %ptr, i64 %bump
-  br label %digits
-digits:
-  %cur = phi ptr [ %digits.ptr, %after.sign ], [ %next.cur, %digits.next ]
-  %acc = phi i64 [ 0, %after.sign ], [ %next.acc, %digits.next ]
-  %d = load i8, ptr %cur, align 1
-  %w = sub i8 %d, 48
-  %is.digit = icmp ult i8 %w, 10
-  br i1 %is.digit, label %digits.next, label %done
-digits.next:
-  %wide = zext i8 %w to i64
-  %shifted = mul i64 %acc, 10
-  %next.acc = add i64 %shifted, %wide
-  %next.cur = getelementptr inbounds i8, ptr %cur, i64 1
-  br label %digits
-done:
-  %negated = sub i64 0, %acc
-  %result = select i1 %neg, i64 %negated, i64 %acc
-  ret i64 %result
-}
-
 define internal void @kith_print_err(ptr %text) {
 entry:
   %length.narrow = call i32 @lstrlenA(ptr %text)
@@ -4423,7 +4388,7 @@ fail:
 
 define internal i64 @kith_string_compare(ptr %left, ptr %right) {
 entry:
-  %raw = call i32 @lstrcmpA(ptr %left, ptr %right)
+  %raw = call i32 @kith_byte_order(ptr %left, ptr %right)
   %is.zero = icmp eq i32 %raw, 0
   br i1 %is.zero, label %eq, label %sign
 eq:
@@ -5157,87 +5122,6 @@ entry:
   ret void
 }
 )LLVM" R"LLVM(
-
-define internal double @kith_parse_float(ptr %text) {
-entry:
-  br label %skip
-skip:
-  %ptr = phi ptr [ %text, %entry ], [ %step.ptr, %skip.step ]
-  %ch = load i8, ptr %ptr, align 1
-  %is.space = icmp eq i8 %ch, 32
-  %is.tab = icmp eq i8 %ch, 9
-  %blank = or i1 %is.space, %is.tab
-  br i1 %blank, label %skip.step, label %sign
-skip.step:
-  %step.ptr = getelementptr inbounds i8, ptr %ptr, i64 1
-  br label %skip
-sign:
-  %is.plus = icmp eq i8 %ch, 43
-  br i1 %is.plus, label %after.sign, label %check.minus
-check.minus:
-  %is.minus = icmp eq i8 %ch, 45
-  br i1 %is.minus, label %neg.sign, label %no.sign
-neg.sign:
-  br label %after.sign
-no.sign:
-  br label %after.sign
-after.sign:
-  %neg = phi i1 [ false, %sign ], [ true, %neg.sign ], [ false, %no.sign ]
-  %bump = phi i64 [ 1, %sign ], [ 1, %neg.sign ], [ 0, %no.sign ]
-  %digits.ptr = getelementptr inbounds i8, ptr %ptr, i64 %bump
-  br label %whole
-whole:
-  %cur = phi ptr [ %digits.ptr, %after.sign ], [ %next.cur, %whole.next ]
-  %acc = phi i64 [ 0, %after.sign ], [ %next.acc, %whole.next ]
-  %d = load i8, ptr %cur, align 1
-  %w = sub i8 %d, 48
-  %is.digit = icmp ult i8 %w, 10
-  br i1 %is.digit, label %whole.next, label %check.dot
-whole.next:
-  %wide = zext i8 %w to i64
-  %shifted = mul i64 %acc, 10
-  %next.acc = add i64 %shifted, %wide
-  %next.cur = getelementptr inbounds i8, ptr %cur, i64 1
-  br label %whole
-check.dot:
-  %is.dot = icmp eq i8 %d, 46
-  br i1 %is.dot, label %frac.init, label %finish
-frac.init:
-  %frac.start = getelementptr inbounds i8, ptr %cur, i64 1
-  br label %frac
-frac:
-  %fcur = phi ptr [ %frac.start, %frac.init ], [ %next.fcur, %frac.next ]
-  %facc = phi i64 [ 0, %frac.init ], [ %facc.next, %frac.next ]
-  %scale = phi i64 [ 1, %frac.init ], [ %scale.next, %frac.next ]
-  %count = phi i32 [ 0, %frac.init ], [ %count.next, %frac.next ]
-  %fd = load i8, ptr %fcur, align 1
-  %fw = sub i8 %fd, 48
-  %is.fdigit = icmp ult i8 %fw, 10
-  br i1 %is.fdigit, label %frac.next, label %finish
-frac.next:
-  %keep = icmp ult i32 %count, 18
-  %wide.f = zext i8 %fw to i64
-  %shifted.f = mul i64 %facc, 10
-  %grown.f = add i64 %shifted.f, %wide.f
-  %grown.s = mul i64 %scale, 10
-  %next.fcur = getelementptr inbounds i8, ptr %fcur, i64 1
-  %count.next = add i32 %count, 1
-  %facc.next = select i1 %keep, i64 %grown.f, i64 %facc
-  %scale.next = select i1 %keep, i64 %grown.s, i64 %scale
-  br label %frac
-finish:
-  %fin.whole = phi i64 [ %acc, %check.dot ], [ %acc, %frac ]
-  %fin.frac = phi i64 [ 0, %check.dot ], [ %facc, %frac ]
-  %fin.scale = phi i64 [ 1, %check.dot ], [ %scale, %frac ]
-  %whole.f = sitofp i64 %fin.whole to double
-  %frac.f = sitofp i64 %fin.frac to double
-  %scale.f = sitofp i64 %fin.scale to double
-  %part = fdiv double %frac.f, %scale.f
-  %sum = fadd double %whole.f, %part
-  %negated = fneg double %sum
-  %result = select i1 %neg, double %negated, double %sum
-  ret double %result
-}
 
 define internal void @kith_print_err_f64(double %value) {
 entry:
@@ -7488,7 +7372,7 @@ entry:
   ret i32 %narrow
 }
 
-define internal i32 @lstrcmpA(ptr %left, ptr %right) {
+define internal i32 @kith_byte_order(ptr %left, ptr %right) {
 entry:
   %raw = call i32 @strcmp(ptr %left, ptr %right)
   ret i32 %raw
@@ -8306,11 +8190,35 @@ entry:
 
 define internal double @kith_math_hypot(double %x, double %y) {
 entry:
+  %ax = call double @llvm.fabs.f64(double %x)
+  %ay = call double @llvm.fabs.f64(double %y)
+  %xbig = fcmp ogt double %ax, %ay
+  %big = select i1 %xbig, double %ax, double %ay
+  %small = select i1 %xbig, double %ay, double %ax
+  %huge = fcmp ogt double %big, 0x5F138D352E5096AF
+  %tiny = fcmp olt double %big, 0x20CA2FE76A3F9475
+  %odd = or i1 %huge, %tiny
+  br i1 %odd, label %scaled, label %plain
+plain:
   %xx = fmul double %x, %x
   %yy = fmul double %y, %y
   %sum = fadd double %xx, %yy
   %result = call double @llvm.sqrt.f64(double %sum)
   ret double %result
+scaled:
+  %none = fcmp oeq double %big, 0.000000e+00
+  %endless = fcmp oeq double %big, 0x7FF0000000000000
+  %stop = or i1 %none, %endless
+  br i1 %stop, label %edge, label %ratio
+edge:
+  ret double %big
+ratio:
+  %r = fdiv double %small, %big
+  %rr = fmul double %r, %r
+  %one = fadd double %rr, 1.000000e+00
+  %root = call double @llvm.sqrt.f64(double %one)
+  %scaled.result = fmul double %big, %root
+  ret double %scaled.result
 }
 
 define internal double @kith_math_lerp(double %a, double %b, double %t) {
