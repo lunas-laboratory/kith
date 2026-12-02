@@ -1,6 +1,7 @@
 #include "library.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "../frontend/parser.hpp"
+#include "build_ast.hpp"
 #include "maps.hpp"
 #include <algorithm>
 #include <unordered_map>
@@ -646,9 +647,10 @@ func _kith_fmt_number(value, flags, digits, width) {
         }
     }
     memory.write8(out + at, 0)
-    text = memory.read_string(out)
+    result = int(memory.allocate(at + 1))
+    memory.copy(result, out, at + 1)
     memory.free(buffer)
-    return text
+    return result
 }
 
 func _kith_fmt_text(text, flags, limit, width) {
@@ -695,9 +697,7 @@ func _kith_fmt_text(text, flags, limit, width) {
         at += 1
     }
     memory.write8(out + at, 0)
-    result = memory.read_string(out)
-    memory.free(out)
-    return result
+    return out
 }
 )KITH";
 
@@ -887,10 +887,59 @@ func _kith_text_float(text) {
 }
 )KITH";
 
+const char* const kBuilderRuntime = R"KITH(
+func _kith_builder_start(text) {
+    length = 0
+    while memory.read8(text + length) != 0 {
+        length += 1
+    }
+    room = length * 2 + 64
+    builder = int(memory.allocate(24))
+    buffer = int(memory.allocate(room))
+    memory.copy(buffer, text, length)
+    memory.write(builder, buffer)
+    memory.write(builder + 8, length)
+    memory.write(builder + 16, room)
+    return builder
+}
+
+func _kith_builder_add(builder, text) {
+    size = 0
+    while memory.read8(text + size) != 0 {
+        size += 1
+    }
+    length = memory.read(builder + 8)
+    room = memory.read(builder + 16)
+    if length + size + 1 > room {
+        room = room * 2
+        if room < length + size + 1 {
+            room = length + size + 1
+        }
+        memory.write(builder, int(memory.resize(memory.read(builder), room)))
+        memory.write(builder + 16, room)
+    }
+    memory.copy(memory.read(builder) + length, text, size)
+    memory.write(builder + 8, length + size)
+    return 0
+}
+
+func _kith_builder_text(builder) {
+    buffer = memory.read(builder)
+    memory.write8(buffer + memory.read(builder + 8), 0)
+    return buffer
+}
+
+func _kith_builder_drop(builder) {
+    memory.free(memory.read(builder))
+    memory.free(builder)
+    return 0
+}
+)KITH";
+
 bool isLibraryFunction(const std::string& name) {
     return name.rfind("_kith_list_", 0) == 0 || name.rfind("_kith_sort_", 0) == 0 ||
         name.rfind("_kith_fmt_", 0) == 0 || name.rfind("_kith_text_", 0) == 0 ||
-        name == "_kith_scale_ten";
+        name.rfind("_kith_builder_", 0) == 0 || name == "_kith_scale_ten";
 }
 
 ExprPtr integer(std::int64_t value, const SourcePos& pos) {
@@ -1000,6 +1049,7 @@ void lowerExpression(ExprPtr& expression) {
     for (auto& part : expression->stringParts) lowerExpression(part.expression);
     if (expression->kind != Expr::Kind::Call) return;
     if (expression->text == "_kith.view") expression->text = "_kith.bits";
+    if (expression->text == "_kith.fresh") expression->text = "_kith.value";
     if (ExprPtr lowered = lowerListCall(*expression)) expression = std::move(lowered);
 }
 
@@ -1051,6 +1101,176 @@ void dropUnused(Program& program) {
     }), functions.end());
 }
 
+const Expr* appendedText(const Stmt& statement) {
+    if (!isPlainAssign(statement) || !statement.expression) return nullptr;
+    const Expr& value = *statement.expression;
+    if (value.kind == Expr::Kind::Call && value.text == "string.concat" &&
+        value.arguments.size() == 2 && value.arguments[0]->kind == Expr::Kind::Name &&
+        value.arguments[0]->text == statement.name)
+        return &value;
+    if (value.kind == Expr::Kind::String && value.stringParts.size() >= 2 &&
+        value.stringParts[0].expression && value.stringParts[0].text.empty() &&
+        value.stringParts[0].expression->kind == Expr::Kind::Name &&
+        value.stringParts[0].expression->text == statement.name)
+        return &value;
+    return nullptr;
+}
+
+int mentions(const Expr& expression, const std::string& name) {
+    int count = 0;
+    visitExpressions(expression, [&](const Expr& part) {
+        if (part.kind == Expr::Kind::Name && part.text == name) ++count;
+        if (part.kind == Expr::Kind::Call && part.text == "free") count += 1000;
+    });
+    return count;
+}
+
+class TextBuilder {
+public:
+    TextBuilder(Function& function, int& next) : function_(function), next_(next) {}
+
+    void run() { statements(function_.body); }
+
+private:
+    bool isLoop(const Stmt& statement) const {
+        return (statement.kind == Stmt::Kind::For || statement.kind == Stmt::Kind::While ||
+                statement.kind == Stmt::Kind::Repeat) && !statement.together;
+    }
+
+    bool localText(const std::string& name) const {
+        const auto found = function_.slots.find(name);
+        if (found == function_.slots.end() || name.rfind("_kith_", 0) == 0) return false;
+        const auto slot = static_cast<std::size_t>(found->second);
+        return function_.slotTypes[slot] == ValueType::String &&
+            !(slot < function_.slotGlobal.size() && function_.slotGlobal[slot]);
+    }
+
+    struct Count {
+        int appends = 0;
+        int uses = 0;
+        bool other = false;
+        bool leaves = false;
+    };
+
+    void count(const Stmt& loop, const std::string& name, Count& total) const {
+        visitStatement(loop, [&](const Stmt& statement) {
+            if (statement.kind == Stmt::Kind::Return) total.leaves = true;
+            const Expr* appended = appendedText(statement);
+            if (appended && statement.name == name) {
+                ++total.appends;
+                const int inside = mentions(*appended, name);
+                total.uses += inside;
+                if (inside != 1) total.other = true;
+                return;
+            }
+            if (isPlainAssign(statement) && statement.name == name) total.other = true;
+            visitOwnExpressions(statement, [&](const Expr& expression) {
+                if (expression.kind == Expr::Kind::Name && expression.text == name) ++total.uses;
+                if (expression.kind == Expr::Kind::Call && expression.text == "free") total.other = true;
+            });
+        });
+    }
+
+    std::vector<std::string> candidates(const Stmt& loop) const {
+        std::vector<std::string> found;
+        visitStatement(loop, [&](const Stmt& statement) {
+            if (appendedText(statement) && localText(statement.name) &&
+                std::find(found.begin(), found.end(), statement.name) == found.end())
+                found.push_back(statement.name);
+        });
+        std::vector<std::string> result;
+        for (const auto& name : found) {
+            Count total;
+            count(loop, name, total);
+            if (total.appends > 0 && !total.other && !total.leaves && total.uses == total.appends)
+                result.push_back(name);
+        }
+        return result;
+    }
+
+    ExprPtr piece(Expr& appended) {
+        if (appended.kind == Expr::Kind::Call) return std::move(appended.arguments[1]);
+        auto rest = std::make_unique<Expr>();
+        rest->kind = Expr::Kind::String;
+        rest->type = ValueType::String;
+        rest->pos = appended.pos;
+        for (std::size_t i = 1; i < appended.stringParts.size(); ++i)
+            rest->stringParts.push_back(std::move(appended.stringParts[i]));
+        return rest;
+    }
+
+    void replaceAppends(std::vector<StmtPtr>& list, const std::string& name,
+                        const std::string& builder) {
+        for (auto& statement : list) {
+            if (statement->name == name && appendedText(*statement)) {
+                const SourcePos pos = statement->pos;
+                ExprPtr part = piece(*statement->expression);
+                statement = build::evaluate(build::callWith("_kith_builder_add",
+                    ValueType::Integer, pos, build::counter(builder, pos),
+                    wrap("_kith.view", ValueType::Integer, std::move(part))));
+                continue;
+            }
+            if (statement->initializer) {
+                std::vector<StmtPtr> one;
+                one.push_back(std::move(statement->initializer));
+                replaceAppends(one, name, builder);
+                statement->initializer = std::move(one.front());
+            }
+            if (statement->step) {
+                std::vector<StmtPtr> one;
+                one.push_back(std::move(statement->step));
+                replaceAppends(one, name, builder);
+                statement->step = std::move(one.front());
+            }
+            for (auto& branch : statement->branches) replaceAppends(branch.body, name, builder);
+            replaceAppends(statement->elseBody, name, builder);
+            replaceAppends(statement->body, name, builder);
+        }
+    }
+
+    void statements(std::vector<StmtPtr>& list) {
+        std::vector<StmtPtr> result;
+        for (auto& statement : list) {
+            if (!isLoop(*statement)) {
+                for (auto& branch : statement->branches) statements(branch.body);
+                statements(statement->elseBody);
+                statements(statement->body);
+                result.push_back(std::move(statement));
+                continue;
+            }
+            const std::vector<std::string> names = candidates(*statement);
+            if (names.empty()) {
+                statements(statement->body);
+                result.push_back(std::move(statement));
+                continue;
+            }
+            const SourcePos pos = statement->pos;
+            std::vector<StmtPtr> after;
+            for (const auto& name : names) {
+                const std::string builder = "_kith_builder_" + std::to_string(next_++);
+                build::addVariable(function_, builder, ValueType::Integer);
+                result.push_back(build::assign(builder, build::callWith("_kith_builder_start",
+                    ValueType::Integer, pos, wrap("_kith.view", ValueType::Integer,
+                        build::variable(name, ValueType::String, pos)))));
+                replaceAppends(statement->body, name, builder);
+                ExprPtr built = build::callWith("_kith_builder_text", ValueType::Integer, pos,
+                                                build::counter(builder, pos));
+                after.push_back(build::assign(name, build::callWith("string.concat",
+                    ValueType::String, pos, wrap("_kith.value", ValueType::String, std::move(built)),
+                    text("", pos))));
+                after.push_back(build::evaluate(build::callWith("_kith_builder_drop",
+                    ValueType::Integer, pos, build::counter(builder, pos))));
+            }
+            result.push_back(std::move(statement));
+            for (auto& tail : after) result.push_back(std::move(tail));
+        }
+        list = std::move(result);
+    }
+
+    Function& function_;
+    int& next_;
+};
+
 void appendRuntime(Program& program, const char* file, const char* source,
                    Diagnostics& diagnostics) {
     Parser parser(file, source, diagnostics);
@@ -1081,8 +1301,8 @@ bool returnsFirstList(const Expr& call) {
          call.text == "array.reverse");
 }
 
-bool isFormatProducer(const std::string& name) {
-    return name == "_kith_fmt_number" || name == "_kith_fmt_text";
+bool isFreshText(const std::string& name) {
+    return name == "_kith.fresh";
 }
 
 ExprPtr buildFormatCall(Expr& format) {
@@ -1096,6 +1316,7 @@ ExprPtr buildFormatCall(Expr& format) {
     const bool wholeKind = kind != FormatKind::None && kind != FormatKind::Fixed &&
         kind != FormatKind::Percent;
     ExprPtr number;
+    if (type != ValueType::String && digits > 18) return nullptr;
     if (type == ValueType::Integer || type == ValueType::Pointer) {
         number = std::move(format.arguments[0]);
         if (type == ValueType::Pointer) number = wrap("int", ValueType::Integer, std::move(number));
@@ -1105,7 +1326,8 @@ ExprPtr buildFormatCall(Expr& format) {
             passed.push_back(integer(flags, pos));
             passed.push_back(integer(-1, pos));
             passed.push_back(integer(width, pos));
-            return call("_kith_fmt_number", ValueType::String, pos, std::move(passed));
+            return wrap("_kith.fresh", ValueType::String,
+                        call("_kith_fmt_number", ValueType::Integer, pos, std::move(passed)));
         }
         number = wrap("float", ValueType::Float, std::move(number));
     } else if (type == ValueType::Float) {
@@ -1118,7 +1340,8 @@ ExprPtr buildFormatCall(Expr& format) {
         passed.push_back(integer(flags, pos));
         passed.push_back(integer(digits, pos));
         passed.push_back(integer(width, pos));
-        return call("_kith_fmt_text", ValueType::String, pos, std::move(passed));
+        return wrap("_kith.fresh", ValueType::String,
+                    call("_kith_fmt_text", ValueType::Integer, pos, std::move(passed)));
     } else {
         return nullptr;
     }
@@ -1132,13 +1355,19 @@ ExprPtr buildFormatCall(Expr& format) {
     passed.push_back(integer(flags, pos));
     passed.push_back(integer(digits, pos));
     passed.push_back(integer(width, pos));
-    return call("_kith_fmt_number", ValueType::String, pos, std::move(passed));
+    return wrap("_kith.fresh", ValueType::String,
+                call("_kith_fmt_number", ValueType::Integer, pos, std::move(passed)));
 }
 
 void addLibraryRuntime(Program& program, Diagnostics& diagnostics) {
     bool lists = false;
     bool formats = false;
     bool numbers = false;
+    bool builders = false;
+    for (const auto& function : program.functions)
+        visitStatements(function.body, [&](const Stmt& statement) {
+            builders = builders || appendedText(statement) != nullptr;
+        });
     for (const auto& function : program.functions)
         visitAllExpressions(function.body, [&](const Expr& expression) {
             if (expression.kind != Expr::Kind::Call) return;
@@ -1153,6 +1382,14 @@ void addLibraryRuntime(Program& program, Diagnostics& diagnostics) {
     if (lists) appendRuntime(program, "<list>", kListRuntime, diagnostics);
     if (formats) appendRuntime(program, "<format>", kFormatRuntime, diagnostics);
     if (numbers) appendRuntime(program, "<number>", kNumberRuntime, diagnostics);
+    if (builders) appendRuntime(program, "<builder>", kBuilderRuntime, diagnostics);
+}
+
+void buildTextInLoops(Program& program) {
+    int next = 0;
+    for (auto& function : program.functions)
+        if (!isSyntheticName(function.name) || function.name.rfind("_kith_task_", 0) == 0)
+            TextBuilder(function, next).run();
 }
 
 void lowerLibraryCalls(Program& program) {

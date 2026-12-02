@@ -722,6 +722,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    kith::buildTextInLoops(program);
     kith::addReleases(program);
     kith::lowerLibraryCalls(program);
     kith::lowerLinuxMemory(program);

@@ -25,3 +25,13 @@ for i = 0 to 1000 {
     total += line.length
 }
 output.line("loop: {total}")
+built = ""
+for i = 0 to 2000 {
+    built = "{built}{i % 10}"
+}
+joined = "["
+for word in ["a", "b", "c"] {
+    joined = string.concat(joined, word)
+}
+long = string.repeat("ab", 40000)
+output.line("built: {built.length} {string.slice(built, 1995, 5)} {joined} {"{long:>5}".length} {"{long:.3000}".length}")

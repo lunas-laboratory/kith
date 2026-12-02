@@ -217,7 +217,7 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         return true;
     }
     if (name == "int" || name == "float" || name == "_kith.bits" || name == "_kith.bits32" ||
-        name == "_kith.view" ||
+        name == "_kith.view" || name == "_kith.fresh" ||
         name == "_kith.value" || name == "_kith.value32") {
         arity = 1;
         return true;
@@ -486,7 +486,8 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             guessArguments(function, expression);
 
             if (inferMapCall(expression)) return expression.type;
-            if (expression.text == "_kith.format") return expression.type = ValueType::String;
+            if (expression.text == "_kith.format" || expression.text == "_kith.fresh")
+                return expression.type = ValueType::String;
             if (expression.text == "_kith.pair_first" || expression.text == "_kith.pair_second" ||
                 (!expression.text.empty() && expression.text[0] == '.'))
                 return expression.type = ValueType::Unknown;

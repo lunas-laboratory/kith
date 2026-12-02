@@ -14,7 +14,7 @@ bool isProducer(const std::string& name) {
         "file.lines", "file.list", "input.line", "env.get", "memory.read_string", "net.recv",
         "net.resolve", "os.output", "sys.hostname", "time.date", "time.clock"
     };
-    return producers.count(name) != 0 || isFormatProducer(name);
+    return producers.count(name) != 0 || isFreshText(name);
 }
 
 bool isGrowth(const Expr& expression) {

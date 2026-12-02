@@ -57,7 +57,7 @@ bool readFormat(const std::string& spec, std::int64_t& flags, std::int64_t& digi
     }
     if (at < spec.size() && spec[at] == '.') {
         ++at;
-        if (!formatDigits(spec, at, digits) || digits > 18) return false;
+        if (!formatDigits(spec, at, digits)) return false;
     }
     if (at < spec.size()) {
         static const std::string kinds = "dxXbof%";
