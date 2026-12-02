@@ -521,7 +521,16 @@ for item in nums {
 }
 ~~~
 
-`.length` is the number of elements. There are no bounds checks yet; an out-of-range index is undefined behavior, like unchecked pointer arithmetic in C++.
+`.length` is the number of elements. Positions start at 0. Every list
+position is checked: reading or writing a position that does not exist stops
+the program with the file and line, for example:
+
+~~~text
+game.kth:12: error: list position 5 is outside the list of length 3
+~~~
+
+A negative position is outside the list too. The check is a single compare
+with a branch the processor predicts; the benchmarks measured no slowdown.
 
 ~~~kith
 nums = array.push(nums, 40)
@@ -1388,8 +1397,48 @@ longer needed, it keeps the value until the program ends. This includes:
   removed entries;
 - values that may be stored in more than one place.
 
-`memory.free(x)` still works. Kith then leaves freeing that value to you.
-Memory from `memory.alloc` is never freed automatically.
+Use `free` to release such a value as soon as you are done with it.
+
+### Freeing a value yourself
+
+When you know a value is no longer needed, `free` releases it right away
+instead of waiting for Kith:
+
+~~~kith
+grid = load_level()
+draw_level(grid)
+free grid
+
+names[3] = "temporary {count}"
+free names[3]
+pet = Pet("rex", ["tag"])
+free pet.tags
+~~~
+
+`free` releases the value and everything inside it: rows of a grid, the text
+in a list, the values of a map and the fields of a struct. A row or text that
+appears in several places inside the value is released only once. After
+`free name`, the variable is empty; after `free list[i]`, `free map[key]` or
+`free pet.field`, that slot is empty. Freeing an empty value again does
+nothing.
+
+Other names that still refer to the freed value, or to something inside it,
+must not be used afterwards. Kith leaves the value and its later contents to
+you once you free it, so free them yourself when you are done.
+
+`free` is rejected when:
+
+- it is followed by nothing (K126), or `free` is used as a variable name (K126);
+- the value is a number, a call or a list literal instead of a variable, a
+  list item or a field, or it holds memory from `memory.allocate` (K270);
+- the freed variable may be used again before it gets a new value (K271).
+
+Inside a `together` loop, a round may free the values it made itself and its
+own slot, such as `free results[i]`. Freeing a value that other rounds can
+see is rejected (K262).
+
+`memory.free(x)` still works for memory from `memory.allocate`. Memory from
+`memory.alloc` is never freed automatically.
 
 ### Raw memory
 

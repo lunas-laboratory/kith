@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("masm", "llvm")][string]$Backend = "masm",
+    [ValidateSet("native", "masm", "llvm")][string]$Backend = "masm",
     [ValidateSet("O2", "O3")][string]$OptLevel = "O2"
 )
 
@@ -80,6 +80,8 @@ Invoke-KithCase "nested"   -Expected @("grid: 81 40 3", "words: bc", "matrix: 1.
                                        "values: 1.000000000 1.500000000 2.000000000", "deep: 84", "parts: 2 4 9 4 2", "step0 step1", "together: 3781 roll499 500 25747")
 Invoke-KithCase "memory"   -Expected @("write: 1111", "read: 77 5 4464 44 77", "floats: 1 1.500000000 1 2.000000000", "find: 1 0", "module: 1 listed: 1", "invalid: 0 0 0", "close: 1 0", "protect: 4 2 4")
 Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "point: 42 210", "labels: n0-n1-n2")
+Invoke-KithCase "free"     -Expected @("grid: 6 r1c2", "names: a1 new c3", "ages: 9 4", "pet: rex2 c",
+    "text freed twice", "together: 20000", "rounds: 14000")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3",
                                        "maps: 996 997 999001 1000002 668 <2581", "one list: 601 1 135450")
 

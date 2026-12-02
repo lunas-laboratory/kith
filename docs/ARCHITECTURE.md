@@ -12,10 +12,49 @@
 8. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail` for this step. A map keeps its own copy of each text key, except fixed text from the program itself.
 9. **Optimize** — apply local constant folding before code generation.
 10. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-11. **Assemble/link** — the Windows path invokes Microsoft's x64 assembler and linker; the Linux path hands LLVM IR to clang and links against libc.
+11. **Native code** — the default backend is Kith's own: it turns the emitted user code into machine code and writes the executable itself, with no assembler, compiler or linker involved (see *Native backend*). `--backend llvm` hands the whole program to clang instead, and `--backend masm` uses Microsoft's x64 assembler and linker. Without a runtime object, Linux falls back to LLVM and Windows to MASM.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
+
+## Native backend
+
+The runtime (text, lists, files, network, workers) is written once, as LLVM
+IR inside the emitter. The build scripts compile it a single time with clang
+into `kith-runtime-linux.o` or `kith-runtime-windows.obj`, next to the `kith`
+binary. Building a program
+then needs no outside tool at all:
+
+1. `backend/native_parse.cpp` reads the IR that the emitter writes for the
+   program's own functions (`EmitMode::Program`). Local variables whose
+   address never escapes become registers.
+2. `backend/native_optimize.cpp` folds constants and copies, removes dead and
+   repeated work, writes results straight into variables, merges blocks,
+   threads `&&`/`||` branches, turns small `if`/`else` blocks into
+   conditional moves, uses known low bits (an even number divided by 2 is a
+   shift), and turns `return f(a) + f(b)` recursion into a loop with an
+   accumulator.
+3. `backend/native_loops.cpp` finds loops with dominators, moves
+   loop-invariant work and list-header loads before them, keeps struct fields
+   in registers inside loops without calls, keeps decimal constants in
+   registers, and checks the loop condition at the bottom.
+4. `backend/native_codegen.cpp` lays out blocks (error paths last), computes
+   liveness and allocates registers with linear scan: values that live across
+   calls go into callee-saved registers, call arguments are placed directly
+   into their argument registers, and compares fuse with branches, `test` and
+   `cmov`. 64-bit division takes a 32-bit path when both numbers fit.
+5. `backend/native_x64.cpp` encodes the instructions. `backend/native_elf.cpp`
+   (Linux) and `backend/native_pe.cpp` (Windows) link them with the runtime
+   object: they keep only the runtime functions the program reaches, lay out
+   the sections, apply the relocations and write the executable. Linux
+   programs call the C library through `ld.so`; Windows programs import from
+   `KERNEL32`, `WS2_32`, `SHELL32`, `USER32` and `GDI32` only when they use
+   them. Code follows the System V calling convention on Linux and the
+   Windows x64 convention on Windows, including the 32-byte shadow area,
+   saved `xmm6`-`xmm15` and stack probes for frames of 4 KB or more.
+
+`scripts/build.ps1` writes `kith-runtime-windows.obj` the same way with the
+clang from Visual Studio or LLVM.
 
 ## Ownership and data structures
 

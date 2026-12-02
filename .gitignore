@@ -16,5 +16,7 @@ build/
 .vscode/
 
 /kith
+/kith-runtime-linux.o
+/kith-runtime-windows.obj
 
 __pycache__/

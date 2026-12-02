@@ -64,6 +64,7 @@ struct ContentChange {
     const Stmt* assignment = nullptr;
     std::string through;
     Roots roots;
+    const Expr* place = nullptr;
 };
 
 class EffectTable {

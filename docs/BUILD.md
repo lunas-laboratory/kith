@@ -17,11 +17,22 @@ Linux:
 ./scripts/build.sh
 ```
 
-Uses `clang++` if present, else `g++`. Override with `CXX=...`.
+Uses `clang++` if present, else `g++`. Override with `CXX=...`. When clang is
+installed, the script also compiles the Kith runtime once into
+`kith-runtime-linux.o` next to `kith`. Programs are then built by Kith's own
+code generator and linker (`--backend native`, the Linux default) in a few
+milliseconds. Without that file, or with `--backend llvm`, clang builds each
+program instead.
+
+On Windows, `scripts\build.ps1` does the same with the clang from Visual
+Studio's LLVM tools (or `C:\Program Files\LLVM`) and writes
+`kith-runtime-windows.obj`. Without clang, Windows programs are built with the
+MASM backend.
 
 ## Tests
 
 ```powershell
+.\tests\smoke.ps1 -Backend native      # Windows, Kith's own backend
 .\tests\smoke.ps1                      # Windows, MASM backend
 .\tests\smoke.ps1 -Backend llvm        # Windows, LLVM backend
 ```

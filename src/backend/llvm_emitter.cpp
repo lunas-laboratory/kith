@@ -37,7 +37,25 @@ std::string doubleConstant(double value) {
 }
 }
 
-std::string LlvmEmitter::emit(const Program& program) {
+namespace {
+void replaceAll(std::string& text, const std::string& from, const std::string& to) {
+    std::size_t at = 0;
+    while ((at = text.find(from, at)) != std::string::npos) {
+        text.replace(at, from.size(), to);
+        at += to.size();
+    }
+}
+
+std::string visibleRuntime(std::string text) {
+    replaceAll(text, "define internal ", "define hidden ");
+    replaceAll(text, " = internal ", " = hidden ");
+    replaceAll(text, " = private unnamed_addr constant ", " = hidden constant ");
+    replaceAll(text, " = private constant ", " = hidden constant ");
+    return text + "declare i64 @kith_fn_main()\n";
+}
+}
+
+std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
     functions_.str(""); functions_.clear();
     stringLabels_.clear();
     functionParameterTypes_.clear();
@@ -63,10 +81,23 @@ std::string LlvmEmitter::emit(const Program& program) {
         error_ = "the draw module (#use draw) is only available on Windows targets.";
         return {};
     }
-    for (const auto& function : program.functions) emitFunction(function);
+    if (mode != EmitMode::Runtime)
+        for (const auto& function : program.functions) emitFunction(function);
     if (hasError()) return {};
 
     std::ostringstream out;
+    if (mode == EmitMode::Program) {
+        for (const auto& function : program.functions) {
+            if (!function.topLevel) continue;
+            for (std::size_t i = 0; i < function.slotGlobal.size(); ++i)
+                if (function.slotGlobal[i])
+                    out << "@kith_global_" << function.slotNames[i] << " = internal global "
+                        << llvmType(function.slotTypes[i]) << " zeroinitializer, align 8\n";
+        }
+        for (const auto& definition : stringDefinitions_) out << definition;
+        out << functions_.str();
+        return out.str();
+    }
     out << "source_filename = \"kith-generated\"\n";
     if (!portableTarget())
         out << "target triple = \"x86_64-pc-windows-msvc\"\n\n"
@@ -421,6 +452,22 @@ entry:
         << "}\n\n"
         << byteConstant("@kith_shell_open", "cmd.exe /d /s /c \"")
         << byteConstant("@kith_shell_close", "\"")
+        << "define internal void @kith_index_fail(ptr %place, i64 %index, i64 %length) "
+           "cold noinline noreturn {\n"
+        << "entry:\n"
+        << "  %position = call ptr @kith_string_from_int(i64 %index)\n"
+        << "  %count = call ptr @kith_string_from_int(i64 %length)\n"
+        << "  %a = call ptr @kith_string_concat(ptr %place, ptr @kith_index_text_a)\n"
+        << "  %b = call ptr @kith_string_concat(ptr %a, ptr %position)\n"
+        << "  %c = call ptr @kith_string_concat(ptr %b, ptr @kith_index_text_b)\n"
+        << "  %d = call ptr @kith_string_concat(ptr %c, ptr %count)\n"
+        << "  %e = call ptr @kith_string_concat(ptr %d, ptr @kith_index_text_c)\n"
+        << "  call void @kith_fail(ptr %e)\n"
+        << "  unreachable\n"
+        << "}\n\n"
+        << byteConstant("@kith_index_text_a", ": error: list position ")
+        << byteConstant("@kith_index_text_b", " is outside the list of length ")
+        << byteConstant("@kith_index_text_c", "\n")
         << "define internal void @kith_fail(ptr %text) {\n"
         << "entry:\n"
         << "  call void @AcquireSRWLockExclusive(ptr @kith_order_lock)\n"
@@ -484,7 +531,7 @@ entry:
         << "!4 = !{!3, !3, i64 0}\n"
         << "!5 = !{!\"struct field\", !0, i64 0}\n"
         << "!6 = !{!5, !5, i64 0}\n";
-    return out.str();
+    return mode == EmitMode::Runtime ? visibleRuntime(out.str()) : out.str();
 }
 
 std::string LlvmEmitter::llvmType(ValueType type) const {
@@ -643,7 +690,19 @@ void LlvmEmitter::emitFunction(const Function& function) {
     functions_ << signature.str();
 }
 
-std::string LlvmEmitter::listSlot(const Value& list, const Value& index) {
+std::string LlvmEmitter::listSlot(const Value& list, const Value& index, const SourcePos& pos) {
+    const std::string length = newValue();
+    const std::string inside = newValue();
+    const std::string good = newLabel("index.ok");
+    const std::string bad = newLabel("index.bad");
+    body_ << "  " << length << " = load i64, ptr " << list.operand << ", align 8, !tbaa !2\n"
+          << "  " << inside << " = icmp ult i64 " << index.operand << ", " << length << "\n"
+          << "  br i1 " << inside << ", label %" << good << ", label %" << bad << "\n"
+          << bad << ":\n"
+          << "  call void @kith_index_fail(ptr " << stringPointer(placeName(pos)) << ", i64 "
+          << index.operand << ", i64 " << length << ")\n"
+          << "  unreachable\n"
+          << good << ":\n";
     const std::string itemsSlot = newValue();
     const std::string items = newValue();
     const std::string slot = newValue();
@@ -683,7 +742,7 @@ void LlvmEmitter::emitStatement(const Stmt& statement) {
                 }
                 Value array = castValue(emitExpression(*statement.target->left), ValueType::Array);
                 Value index = castValue(emitExpression(*statement.target->right), ValueType::Integer);
-                const std::string slot = listSlot(array, index);
+                const std::string slot = listSlot(array, index, statement.target->pos);
                 body_ << "  store i64 " << bits << ", ptr " << slot << ", align 8, !tbaa !4\n";
                 break;
             }
@@ -1018,6 +1077,10 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 }
                 const std::string rightBool = newValue();
                 body_ << "  " << rightBool << " = zext i1 " << rightCond << " to i64\n";
+                const std::string rightEnd = newLabel(isAnd ? "and.end" : "or.end");
+                branchTo(rightEnd);
+                body_ << rightEnd << ":\n";
+                terminated_ = false;
                 branchTo(mergeLabel);
                 body_ << shortLabel << ":\n";
                 terminated_ = false;
@@ -1026,11 +1089,11 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 terminated_ = false;
                 const std::string result = newValue();
                 if (isAnd) {
-                    body_ << "  " << result << " = phi i64 [ " << rightBool << ", %" << rhsLabel
+                    body_ << "  " << result << " = phi i64 [ " << rightBool << ", %" << rightEnd
                           << " ], [ 0, %" << shortLabel << " ]\n";
                 } else {
                     body_ << "  " << result << " = phi i64 [ 1, %" << shortLabel
-                          << " ], [ " << rightBool << ", %" << rhsLabel << " ]\n";
+                          << " ], [ " << rightBool << ", %" << rightEnd << " ]\n";
                 }
                 return {result, ValueType::Integer};
             }
@@ -1167,7 +1230,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
         case Expr::Kind::Index: {
             Value array = castValue(emitExpression(*expression.left), ValueType::Array);
             Value index = castValue(emitExpression(*expression.right), ValueType::Integer);
-            const std::string slot = listSlot(array, index);
+            const std::string slot = listSlot(array, index, expression.pos);
             const std::string bits = newValue();
             body_ << "  " << bits << " = load i64, ptr " << slot << ", align 8, !tbaa !4\n";
             if (expression.type == ValueType::Float) {
@@ -1353,7 +1416,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 expression.arguments.front()->type == ValueType::Array) {
                 Value array = castValue(emitExpression(*expression.arguments[0]), ValueType::Array);
                 Value index = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
-                const std::string slot = listSlot(array, index);
+                const std::string slot = listSlot(array, index, expression.pos);
                 if (name == "read") {
                     const std::string bits = newValue();
                     body_ << "  " << bits << " = load i64, ptr " << slot

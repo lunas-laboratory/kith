@@ -13,7 +13,7 @@ enum class TokenKind {
     Less, LessEqual, Greater, GreaterEqual,
     Amp, Pipe, Caret, Tilde, ShiftLeft, ShiftRight, ShiftRightLogical,
     CompoundAssign,
-    Func, Struct, Fixed, If, Elif, Else, While, For, Repeat, Match, Global, Break, Continue, Return, True, False
+    Func, Struct, Fixed, If, Elif, Else, While, For, Repeat, Match, Global, Free, Break, Continue, Return, True, False
 };
 
 struct Token {

@@ -45,17 +45,24 @@ struct ReleasePlan {
 
 using ResultOwnership = std::map<std::string, Ownership>;
 
+struct PlanBasis {
+    RootScope scope;
+    Liveness liveness;
+    std::map<std::string, OwnedVariable> variables;
+};
+
+PlanBasis preparePlan(const EffectTable& effects, const Function& function);
+
 bool livesInMemory(const Type& type);
 bool makesNewValue(const Program& program, const Expr& expression);
 
 class ReleasePlanner {
 public:
     ReleasePlanner(const Program& program, const EffectTable& effects,
-                   const ResultOwnership& results, const Function& function);
+                   const ResultOwnership& results, const Function& function, const PlanBasis& basis);
     ReleasePlan plan();
 
 private:
-    void addVariables();
     void addStatements(const std::vector<StmtPtr>& statements);
     void addStatement(const Stmt& statement, bool clause);
     void markConditional(const Expr& expression, bool conditional);
@@ -78,13 +85,15 @@ private:
     Release depth(const std::string& name, const Stmt* statement, const Expr* kept,
                   const NameSet& live) const;
     void chooseReleases();
+    const NameSet& liveAfter(const Stmt* statement) const;
+    const NameSet& liveDuring(const Stmt* statement) const;
 
     const Program& program_;
     const EffectTable& effects_;
     const ResultOwnership& results_;
     const Function& function_;
-    RootScope scope_;
-    Liveness liveness_;
+    const RootScope& scope_;
+    const Liveness& liveness_;
     ReleasePlan plan_;
     std::vector<const Stmt*> statements_;
     std::set<const Stmt*> clauses_;

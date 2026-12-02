@@ -475,7 +475,8 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             if (inferMapCall(expression)) return expression.type;
             if (expression.text == "_kith.value" || expression.text == "_kith.value32")
                 return expression.type = ValueType::Float;
-            if (expression.text == "_kith.release" || expression.text == "_kith.copy")
+            if (expression.text == "_kith.release" || expression.text == "_kith.copy" ||
+                expression.text == "free")
                 return expression.type = ValueType::Integer;
             if (expression.text == "_kith.syscall" || expression.text == "_kith.table" ||
                 expression.text == "_kith.bits" || expression.text == "_kith.bits32")
@@ -919,6 +920,29 @@ void Analyzer::checkMapValue(const Expr& map, const Expr& value) {
             "lists of numbers.");
 }
 
+void Analyzer::checkFree(Function& function, const Expr& call, const Names& initialized) {
+    if (call.arguments.empty()) return;
+    const Expr& value = *call.arguments.front();
+    checkExpression(function, value, initialized);
+    const bool place = value.kind == Expr::Kind::Name || value.kind == Expr::Kind::Index ||
+        value.kind == Expr::Kind::Member;
+    if (!place) {
+        diagnostics_.error(value.pos, "K270", "free needs a variable, a list item or a field.",
+            "Store the value in a variable first, then write free name.");
+        return;
+    }
+    const bool memory = value.type == ValueType::String || isContainer(value.type.kind);
+    if (value.type == ValueType::Pointer)
+        diagnostics_.error(value.pos, "K270", "free cannot free memory from memory.allocate.",
+            "Write memory.free(" + (value.kind == Expr::Kind::Name ? value.text : "pointer") +
+                ") instead.");
+    else if (!memory && value.type != ValueType::Unknown)
+        diagnostics_.error(value.pos, "K270",
+            "free needs text, a list, a map or a struct, but this is a " +
+                std::string(value.type == ValueType::Float ? "decimal number" : "number") + ".",
+            "Numbers need no freeing. Use memory.free for memory from memory.allocate.");
+}
+
 void Analyzer::checkListCall(const Expr& call) {
     const auto& arguments = call.arguments;
     if (arguments.empty() || arguments[0]->type != ValueType::Array) return;
@@ -1041,6 +1065,10 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
     }
     if (expression.kind == Expr::Kind::Call) {
         std::size_t expectedArity = 0;
+        if (expression.text == "free") {
+            checkFree(function, expression, initialized);
+            return;
+        }
         if (checkMapCall(expression)) {
             for (const auto& argument : expression.arguments)
                 checkExpression(function, *argument, initialized);

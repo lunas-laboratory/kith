@@ -455,7 +455,7 @@ void LoopPlanner::checkContentChanges() {
 
     for (const auto& change : effects_.contentChanges(scope, loop_.body)) {
         if (change.roots.none() || collected.count(change.container)) continue;
-        const Expr* target = change.assignment ? change.assignment->target.get() : nullptr;
+        const Expr* target = change.assignment ? change.assignment->target.get() : change.place;
         const bool ownSlot = target && target->kind == Expr::Kind::Index &&
             change.container->type == ValueType::Array &&
             change.container->kind == Expr::Kind::Name && !private_.count(change.container->text) &&

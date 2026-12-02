@@ -28,17 +28,18 @@ jobs:
         run: python3 tests/ci/coverage.py
 
   linux:
-    name: linux ${{ matrix.compiler }} ${{ matrix.level }}
+    name: linux ${{ matrix.compiler }} ${{ matrix.backend }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         compiler: [clang++, g++]
-        level: [O2, O3]
+        backend: [native, llvm]
     env:
       CXX: ${{ matrix.compiler }}
-      KITH_OPT: ${{ matrix.level }}
+      KITH_OPT: ${{ matrix.backend == 'llvm' && 'O3' || 'O2' }}
+      KITH_BACKEND: ${{ matrix.backend }}
     steps:
       - uses: actions/checkout@v5
       - name: Build compiler
@@ -66,6 +67,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - backend: native
+            level: O2
           - backend: masm
             level: O2
           - backend: llvm
@@ -82,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install LLVM
-        if: matrix.backend == 'llvm'
+        if: matrix.backend != 'masm'
         run: |
           if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
             choco install llvm --no-progress -y

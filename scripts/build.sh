@@ -28,6 +28,7 @@ sources=(
     src/semantic/linux_memory.cpp
     src/semantic/type_rules.cpp
     src/semantic/maps.cpp
+    src/semantic/free.cpp
     src/semantic/liveness.cpp
     src/semantic/release.cpp
     src/semantic/release_plan.cpp
@@ -42,11 +43,31 @@ sources=(
     src/backend/llvm_emitter.cpp
     src/backend/llvm_workers.cpp
     src/backend/llvm_commands.cpp
+    src/backend/native.cpp
+    src/backend/native_parse.cpp
+    src/backend/native_optimize.cpp
+    src/backend/native_loops.cpp
+    src/backend/native_codegen.cpp
+    src/backend/native_x64.cpp
+    src/backend/native_elf.cpp
+    src/backend/native_pe.cpp
 )
 
 read -r -a extra <<<"${KITH_CXXFLAGS:-}"
 "$cxx" -std=c++20 -O2 -w "${extra[@]}" "${sources[@]}" -o kith
 echo "built $root/kith"
+
+runtime_ir="$(mktemp)"
+if command -v clang >/dev/null 2>&1 && ./kith --emit-runtime "$runtime_ir" &&
+    clang -Wno-override-module -x ir -O2 -fno-pic -fno-pie -fno-asynchronous-unwind-tables \
+        -ffunction-sections -fdata-sections \
+        -c "$runtime_ir" -o kith-runtime-linux.o; then
+    echo "built $root/kith-runtime-linux.o"
+else
+    rm -f kith-runtime-linux.o
+    echo "note: clang was not found, so programs are built with the LLVM backend" >&2
+fi
+rm -f "$runtime_ir"
 
 bin_dir="$HOME/.local/bin"
 mkdir -p "$bin_dir"

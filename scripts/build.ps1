@@ -20,6 +20,7 @@ $Sources = @(
     "src\semantic\linux_memory.cpp",
     "src\semantic\type_rules.cpp",
     "src\semantic\maps.cpp",
+    "src\semantic\free.cpp",
     "src\semantic\liveness.cpp",
     "src\semantic\release.cpp",
     "src\semantic\release_plan.cpp",
@@ -33,7 +34,15 @@ $Sources = @(
     "src\backend\masm_commands.cpp",
     "src\backend\llvm_emitter.cpp",
     "src\backend\llvm_commands.cpp",
-    "src\backend\llvm_workers.cpp"
+    "src\backend\llvm_workers.cpp",
+    "src\backend\native.cpp",
+    "src\backend\native_parse.cpp",
+    "src\backend\native_optimize.cpp",
+    "src\backend\native_loops.cpp",
+    "src\backend\native_codegen.cpp",
+    "src\backend\native_x64.cpp",
+    "src\backend\native_elf.cpp",
+    "src\backend\native_pe.cpp"
 )
 $SourceArgs = ($Sources | ForEach-Object { '"' + (Join-Path $Root $_) + '"' }) -join " "
 $Output = Join-Path $Root "kith.exe"
@@ -46,6 +55,29 @@ try {
     Pop-Location
 }
 Write-Host "Built $Output" -ForegroundColor Green
+
+$Clang = Join-Path $Vs "VC\Tools\Llvm\x64\bin\clang.exe"
+if (!(Test-Path $Clang)) { $Clang = Join-Path $Vs "VC\Tools\Llvm\bin\clang.exe" }
+if (!(Test-Path $Clang)) { $Clang = "C:\Program Files\LLVM\bin\clang.exe" }
+if (!(Test-Path $Clang)) {
+    $Found = Get-Command clang.exe -ErrorAction SilentlyContinue
+    if ($Found) { $Clang = $Found.Source }
+}
+$RuntimeObject = Join-Path $Root "kith-runtime-windows.obj"
+if (Test-Path $Clang) {
+    $RuntimeIr = Join-Path ([System.IO.Path]::GetTempPath()) "kith-runtime.ll"
+    & $Output --emit-runtime $RuntimeIr
+    if ($LASTEXITCODE -eq 0) {
+        & $Clang -target x86_64-pc-windows-msvc -Wno-override-module -mno-stack-arg-probe -msse4.1 `
+            -ffunction-sections -fdata-sections -x ir -O2 -c $RuntimeIr -o $RuntimeObject
+    }
+    Remove-Item $RuntimeIr -ErrorAction SilentlyContinue
+}
+if (Test-Path $RuntimeObject) {
+    Write-Host "Built $RuntimeObject" -ForegroundColor Green
+} else {
+    Write-Host "Clang was not found, so programs are built with the MASM backend." -ForegroundColor Yellow
+}
 
 $EnvironmentKey = Get-Item "HKCU:\Environment"
 $UserPath = $EnvironmentKey.GetValue("Path", "", "DoNotExpandEnvironmentNames")
