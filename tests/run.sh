@@ -98,6 +98,18 @@ run_case free "grid: 6 r1c2" "names: a1 new c3" "ages: 9 4" "pet: rex2 c" "text 
     "together: 20000" "rounds: 14000"
 run_case net "sent: 62" "status: 1" "length: 1" "body: 1"
 run_case match "d0: zero" "d2: small" "d50: medium" "d100: large" "before stop: 2"
+run_case methods "add: 1.0 3.0 3.162" "scaled: 2.0 4.0 4.472" "half: 0.5 1.0 1.118" \
+    "static: 3.0 6.0 6.708" "unit: 0.6 0.8 1.000" "pet 0: Rex the Dog knows 2" \
+    "pet 1: Tom the Cat knows 0" "pet 2: Tweety the Bird knows 1" "tricks: roll 1 0" \
+    "kinds: 1 2 10 1 []" "level: high" "tree: 10" "greet: hello ada! hi bob!hi bob!" "score ada: 3" \
+    "score bob: 7" "cells: 00=1 01=2 10=3 11=4" "text: a+b+c 2 kith 3"
+run_case formats "decimals: [3.14] [3] [3] [-0.00] [3.141590]" \
+    "width: [   3.142] [3.1     ] [  3.14   ] [   -42] [-42   ]" \
+    "groups: [1,234,567] [-1,234,567] [999] [1,234,567.89]" \
+    "bases: [7ff6a000] [0X7FF6A000] [11111111] [10] [ffffffffffffffff] [0b0]" \
+    "zeros: [0001234567] [-00042] [007] [0003.14]" "percent: [25.6%] [100.000000%] [50%]" \
+    "text: [   hi] [  hi  ] [hel] [ab  |]" "large: [100000000000000000000.0] [123456789012345680]" \
+    "row: tea       2.50" "row: cake     12.25" "loop: 16398"
 run_case literals "mb: 3145728" "name: kith" "neg: -2.500000000" "sep: 1000000" "bin: 15" \
     "exp: 1500.000000000" "braces: {x}" "hex: KI"
 
@@ -152,6 +164,41 @@ else
     failures=$((failures + 1))
 fi
 
+divide_source="$out/divide.kth"
+printf '%s\n' 'count = 0' 'output.line(10 / count)' 'output.line("still running")' >"$divide_source"
+if ./kith --build "$divide_source" -out "$out/divide" --force "${backend[@]}" >/dev/null 2>&1; then
+    divide_log="$("$out/divide" 2>&1)" && divide_exit=0 || divide_exit=$?
+    if [ "$divide_exit" -eq 1 ] && grep -qF "divide.kth:2: error: division by zero" <<<"$divide_log" &&
+        ! grep -qF "still running" <<<"$divide_log"; then
+        echo "[PASS] division by zero stops"
+    else
+        echo "[FAIL] division by zero stops (exit $divide_exit)"
+        echo "$divide_log"
+        failures=$((failures + 1))
+    fi
+else
+    echo "[FAIL] division by zero stops (compile)"
+    failures=$((failures + 1))
+fi
+
+insert_source="$out/insert.kth"
+printf '%s\n' 'items = [1, 2]' 'items.insert(5, 3)' 'output.line("still running")' >"$insert_source"
+if ./kith --build "$insert_source" -out "$out/insert" --force "${backend[@]}" >/dev/null 2>&1; then
+    insert_log="$("$out/insert" 2>&1)" && insert_exit=0 || insert_exit=$?
+    if [ "$insert_exit" -eq 1 ] &&
+        grep -qF "insert.kth:2: error: cannot insert at list position 5 in a list of length 2" <<<"$insert_log" &&
+        ! grep -qF "still running" <<<"$insert_log"; then
+        echo "[PASS] wrong insert position stops"
+    else
+        echo "[FAIL] wrong insert position stops (exit $insert_exit)"
+        echo "$insert_log"
+        failures=$((failures + 1))
+    fi
+else
+    echo "[FAIL] wrong insert position stops (compile)"
+    failures=$((failures + 1))
+fi
+
 comment_source="$out/comments.kth"
 printf '%s\n' 'x = 1 // line' '/* block /* nested */ still a block */' 'output.line("comments: {x}")' >"$comment_source"
 if ./kith --build "$comment_source" -out "$out/comments" --force "${backend[@]}" >/dev/null 2>&1 &&
@@ -186,6 +233,12 @@ check_diagnostic K126 'x = [1]\nfree\n'
 check_diagnostic K270 'x = 5\nfree x\n'
 check_diagnostic K271 'x = [1]\nfree x\noutput.line(x.length)\n'
 check_diagnostic K122 'x = 1\nmatch x {\n    else { }\n    1 { }\n}\n'
+check_diagnostic K127 'enum Color { Red }\nx = Color.Blue\n'
+check_diagnostic K128 'struct P {\n    x\n    func x() {\n        return 1\n    }\n}\np = P(1)\n'
+check_diagnostic K129 'func f(a, b = 1) {\n    return a + b\n}\nx = f(1, c = 2)\n'
+check_diagnostic K131 'func f(a = 1, b) {\n    return a + b\n}\nx = f(1, 2)\n'
+check_diagnostic K272 'struct P {\n    x\n}\np = P(1)\nx = p.size()\n'
+check_diagnostic K273 'x = 5.5\noutput.line("{x:x}")\n'
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures case(s) failed" >&2

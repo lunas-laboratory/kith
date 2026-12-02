@@ -42,6 +42,11 @@ private:
     bool inferMapCall(Expr& call);
     bool storesMaps(const std::string& name) const;
     void checkListCall(const Expr& call);
+    void prepareMethods(Program& program);
+    bool lowerSpecialCall(Function& function, Expr& call);
+    void resolveCallTarget(Function& function, Expr& call);
+    void fillArguments(Expr& call);
+    bool checkLibraryCall(Function& function, const Expr& call, const Names& initialized);
     void checkFree(Function& function, const Expr& call, const Names& initialized);
     void checkConstructor(const StructDef& definition, const Expr& call);
     void checkImplicitReturn(const Function& function);

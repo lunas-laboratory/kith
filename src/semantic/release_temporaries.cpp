@@ -45,6 +45,9 @@ private:
             if (index == 0) return use;
             return name == "array.push" ? Use::Stored : Use::Read;
         }
+        if (name == "array.insert")
+            return index == 0 ? use : index == 2 ? Use::Stored : Use::Read;
+        if (name == "array.sort" || name == "array.reverse") return index == 0 ? use : Use::Read;
         if (name == "compiler.black_box") return use;
         if (name == "array") return index == 1 ? Use::Stored : Use::Read;
         if (name == "map.new") return index % 2 == 1 ? Use::Stored : Use::Read;

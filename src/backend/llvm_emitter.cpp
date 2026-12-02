@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 
@@ -477,6 +478,13 @@ entry:
         << "  call void @kith_fail(ptr %e)\n"
         << "  unreachable\n"
         << "}\n\n"
+        << "define internal void @kith_divide_fail(ptr %place) cold noinline noreturn {\n"
+        << "entry:\n"
+        << "  %text = call ptr @kith_string_concat(ptr %place, ptr @kith_divide_text)\n"
+        << "  call void @kith_fail(ptr %text)\n"
+        << "  unreachable\n"
+        << "}\n\n"
+        << byteConstant("@kith_divide_text", ": error: division by zero\n")
         << byteConstant("@kith_index_text_a", ": error: list position ")
         << byteConstant("@kith_index_text_b", " is outside the list of length ")
         << byteConstant("@kith_index_text_c", "\n")
@@ -701,6 +709,50 @@ void LlvmEmitter::emitFunction(const Function& function) {
     }
     signature << ") nounwind {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
     functions_ << signature.str();
+}
+
+std::string LlvmEmitter::divide(const Value& left, const Value& right, bool quotient,
+                                const SourcePos& pos) {
+    const char* operation = quotient ? "sdiv" : "srem";
+    char* end = nullptr;
+    const long long divisor = std::strtoll(right.operand.c_str(), &end, 10);
+    const bool constant = !right.operand.empty() && end && *end == '\0';
+    const std::string result = newValue();
+    if (constant && divisor != 0 && divisor != -1) {
+        body_ << "  " << result << " = " << operation << " i64 " << left.operand << ", "
+              << right.operand << "\n";
+        return result;
+    }
+    const std::string shifted = newValue();
+    const std::string rare = newValue();
+    const std::string zero = newValue();
+    const std::string plain = newValue();
+    const std::string flipped = newValue();
+    const std::string fast = newLabel("divide.fast");
+    const std::string odd = newLabel("divide.rare");
+    const std::string bad = newLabel("divide.bad");
+    const std::string negative = newLabel("divide.negative");
+    const std::string done = newLabel("divide.done");
+    body_ << "  " << shifted << " = add i64 " << right.operand << ", 1\n"
+          << "  " << rare << " = icmp ule i64 " << shifted << ", 1\n"
+          << "  br i1 " << rare << ", label %" << odd << ", label %" << fast << "\n"
+          << fast << ":\n"
+          << "  " << plain << " = " << operation << " i64 " << left.operand << ", "
+          << right.operand << "\n"
+          << "  br label %" << done << "\n"
+          << odd << ":\n"
+          << "  " << zero << " = icmp eq i64 " << right.operand << ", 0\n"
+          << "  br i1 " << zero << ", label %" << bad << ", label %" << negative << "\n"
+          << bad << ":\n"
+          << "  call void @kith_divide_fail(ptr " << stringPointer(placeName(pos)) << ")\n"
+          << "  unreachable\n"
+          << negative << ":\n";
+    if (quotient) body_ << "  " << flipped << " = sub i64 0, " << left.operand << "\n";
+    body_ << "  br label %" << done << "\n"
+          << done << ":\n"
+          << "  " << result << " = phi i64 [ " << plain << ", %" << fast << " ], [ "
+          << (quotient ? flipped : std::string("0")) << ", %" << negative << " ]\n";
+    return result;
 }
 
 std::string LlvmEmitter::listSlot(const Value& list, const Value& index, const SourcePos& pos) {
@@ -1236,6 +1288,8 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 error_ = "LLVM backend: unsupported integer operator '" + expression.text + "'.";
                 return {"0", ValueType::Integer};
             }
+            if (expression.text == "/" || expression.text == "%")
+                return {divide(left, right, expression.text == "/", expression.pos), ValueType::Integer};
             body_ << "  " << result << " = " << operation << " i64 "
                   << left.operand << ", " << right.operand << "\n";
             return {result, ValueType::Integer};
@@ -4942,15 +4996,72 @@ print:
   ret void
 }
 
-define internal void @kith_print_f64(double %value) {
+define internal ptr @kith_write_digits(ptr %at, i64 %value, i64 %least) {
 entry:
-  %buffer = alloca [10 x i8], align 1
-  %negative = fcmp olt double %value, 0.000000e+00
-  %negated = fsub double 0.000000e+00, %value
-  %absolute = select i1 %negative, double %negated, double %value
-  %whole = fptoui double %absolute to i64
+  br label %count
+count:
+  %n = phi i64 [ %value, %entry ], [ %n.next, %count ]
+  %digits = phi i64 [ 0, %entry ], [ %digits.next, %count ]
+  %n.next = udiv i64 %n, 10
+  %digits.next = add i64 %digits, 1
+  %counted = icmp eq i64 %n.next, 0
+  br i1 %counted, label %sized, label %count
+sized:
+  %short = icmp ult i64 %digits.next, %least
+  %width = select i1 %short, i64 %least, i64 %digits.next
+  %end = getelementptr inbounds i8, ptr %at, i64 %width
+  br label %fill
+fill:
+  %v = phi i64 [ %value, %sized ], [ %v.next, %fill ]
+  %p = phi ptr [ %end, %sized ], [ %p.next, %fill ]
+  %p.next = getelementptr inbounds i8, ptr %p, i64 -1
+  %d = urem i64 %v, 10
+  %c = add i64 %d, 48
+  %ch = trunc i64 %c to i8
+  store i8 %ch, ptr %p.next, align 1
+  %v.next = udiv i64 %v, 10
+  %filled = icmp eq ptr %p.next, %at
+  br i1 %filled, label %written, label %fill
+written:
+  ret ptr %end
+}
+
+define internal i64 @kith_float_text(double %x, ptr %out) {
+entry:
+  %limbs = alloca [40 x i64], align 8
+  %bits = bitcast double %x to i64
+  %negative = icmp slt i64 %bits, 0
+  %exponent = and i64 %bits, 9218868437227405312
+  %special = icmp eq i64 %exponent, 9218868437227405312
+  br i1 %special, label %special.value, label %finite
+special.value:
+  %mantissa = and i64 %bits, 4503599627370495
+  %nan = icmp ne i64 %mantissa, 0
+  br i1 %nan, label %not.number, label %infinite
+not.number:
+  store i32 7233902, ptr %out, align 1
+  ret i64 3
+infinite:
+  br i1 %negative, label %below, label %above
+below:
+  store i32 1718511917, ptr %out, align 1
+  %below.end = getelementptr inbounds i8, ptr %out, i64 4
+  store i8 0, ptr %below.end, align 1
+  ret i64 4
+above:
+  store i32 6712937, ptr %out, align 1
+  ret i64 3
+finite:
+  %sign = zext i1 %negative to i64
+  store i8 45, ptr %out, align 1
+  %start = getelementptr inbounds i8, ptr %out, i64 %sign
+  %magnitude = call double @llvm.fabs.f64(double %x)
+  %large = fcmp oge double %magnitude, 1.000000e+18
+  br i1 %large, label %wide, label %narrow
+narrow:
+  %whole = fptoui double %magnitude to i64
   %whole.fp = uitofp i64 %whole to double
-  %fraction = fsub double %absolute, %whole.fp
+  %fraction = fsub double %magnitude, %whole.fp
   %scaled.base = fmul double %fraction, 1.000000e+09
   %scaled.fp = fadd double %scaled.base, 5.000000e-01
   %scaled = fptoui double %scaled.fp to i64
@@ -4958,71 +5069,94 @@ entry:
   %whole.next = add i64 %whole, 1
   %whole.final = select i1 %carry, i64 %whole.next, i64 %whole
   %fraction.final = select i1 %carry, i64 0, i64 %scaled
-  br i1 %negative, label %print.sign, label %print.whole
-print.sign:
-  call void @kith_print(ptr getelementptr inbounds ([2 x i8], ptr @kith_minus, i64 0, i64 0))
-  br label %print.whole
-print.whole:
-  call void @kith_print_i64(i64 %whole.final)
-  call void @kith_print(ptr getelementptr inbounds ([2 x i8], ptr @kith_decimal, i64 0, i64 0))
-)LLVM" R"LLVM(
-  %d0 = udiv i64 %fraction.final, 100000000
-  %r0 = urem i64 %fraction.final, 100000000
-  %c0i = add i64 %d0, 48
-  %c0 = trunc i64 %c0i to i8
-  %p0 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 0
-  store i8 %c0, ptr %p0, align 1
-  %d1 = udiv i64 %r0, 10000000
-  %r1 = urem i64 %r0, 10000000
-  %c1i = add i64 %d1, 48
-  %c1 = trunc i64 %c1i to i8
-  %p1 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 1
-  store i8 %c1, ptr %p1, align 1
-  %d2 = udiv i64 %r1, 1000000
-  %r2 = urem i64 %r1, 1000000
-  %c2i = add i64 %d2, 48
-  %c2 = trunc i64 %c2i to i8
-  %p2 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 2
-  store i8 %c2, ptr %p2, align 1
-  %d3 = udiv i64 %r2, 100000
-  %r3 = urem i64 %r2, 100000
-  %c3i = add i64 %d3, 48
-  %c3 = trunc i64 %c3i to i8
-  %p3 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 3
-  store i8 %c3, ptr %p3, align 1
-  %d4 = udiv i64 %r3, 10000
-  %r4 = urem i64 %r3, 10000
-  %c4i = add i64 %d4, 48
-  %c4 = trunc i64 %c4i to i8
-  %p4 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 4
-  store i8 %c4, ptr %p4, align 1
-  %d5 = udiv i64 %r4, 1000
-  %r5 = urem i64 %r4, 1000
-  %c5i = add i64 %d5, 48
-  %c5 = trunc i64 %c5i to i8
-  %p5 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 5
-  store i8 %c5, ptr %p5, align 1
-  %d6 = udiv i64 %r5, 100
-  %r6 = urem i64 %r5, 100
-  %c6i = add i64 %d6, 48
-  %c6 = trunc i64 %c6i to i8
-  %p6 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 6
-  store i8 %c6, ptr %p6, align 1
-  %d7 = udiv i64 %r6, 10
-  %r7 = urem i64 %r6, 10
-  %c7i = add i64 %d7, 48
-  %c7 = trunc i64 %c7i to i8
-  %p7 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 7
-  store i8 %c7, ptr %p7, align 1
-  %c8i = add i64 %r7, 48
-  %c8 = trunc i64 %c8i to i8
-  %p8 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 8
-  store i8 %c8, ptr %p8, align 1
-  %p9 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 9
-  store i8 0, ptr %p9, align 1
+  %narrow.end = call ptr @kith_write_digits(ptr %start, i64 %whole.final, i64 1)
+  br label %point
+wide:
+  %biased = lshr i64 %exponent, 52
+  %shift.total = sub i64 %biased, 1075
+  %low = and i64 %bits, 4503599627370495
+  %significand = or i64 %low, 4503599627370496
+  %limb0 = urem i64 %significand, 1000000000
+  %limb1 = udiv i64 %significand, 1000000000
+  %slot0 = getelementptr inbounds i64, ptr %limbs, i64 0
+  store i64 %limb0, ptr %slot0, align 8
+  %slot1 = getelementptr inbounds i64, ptr %limbs, i64 1
+  store i64 %limb1, ptr %slot1, align 8
+  br label %grow
+grow:
+  %remaining = phi i64 [ %shift.total, %wide ], [ %remaining.next, %grown ]
+  %count = phi i64 [ 2, %wide ], [ %count.next, %grown ]
+  %more = icmp sgt i64 %remaining, 0
+  br i1 %more, label %grow.step, label %print.wide
+grow.step:
+  %big.step = icmp ugt i64 %remaining, 29
+  %step = select i1 %big.step, i64 29, i64 %remaining
+  %remaining.next = sub i64 %remaining, %step
+  br label %limb
+limb:
+  %index = phi i64 [ 0, %grow.step ], [ %index.next, %limb ]
+  %carry.in = phi i64 [ 0, %grow.step ], [ %carry.out, %limb ]
+  %limb.slot = getelementptr inbounds i64, ptr %limbs, i64 %index
+  %limb.value = load i64, ptr %limb.slot, align 8
+  %shifted = shl i64 %limb.value, %step
+  %total = add i64 %shifted, %carry.in
+  %kept = urem i64 %total, 1000000000
+  %carry.out = udiv i64 %total, 1000000000
+  store i64 %kept, ptr %limb.slot, align 8
+  %index.next = add i64 %index, 1
+  %limbs.left = icmp ult i64 %index.next, %count
+  br i1 %limbs.left, label %limb, label %spill
+spill:
+  %spills = icmp ne i64 %carry.out, 0
+  br i1 %spills, label %append, label %grown
+append:
+  %new.slot = getelementptr inbounds i64, ptr %limbs, i64 %count
+  store i64 %carry.out, ptr %new.slot, align 8
+  %count.grown = add i64 %count, 1
+  br label %grown
+grown:
+  %count.next = phi i64 [ %count, %spill ], [ %count.grown, %append ]
+  br label %grow
+print.wide:
+  %top.index = sub i64 %count, 1
+  %top.slot = getelementptr inbounds i64, ptr %limbs, i64 %top.index
+  %top = load i64, ptr %top.slot, align 8
+  %top.end = call ptr @kith_write_digits(ptr %start, i64 %top, i64 1)
+  br label %lower
+lower:
+  %lower.index = phi i64 [ %top.index, %print.wide ], [ %lower.next, %lower.body ]
+  %cursor = phi ptr [ %top.end, %print.wide ], [ %cursor.next, %lower.body ]
+  %lower.more = icmp ugt i64 %lower.index, 0
+  br i1 %lower.more, label %lower.body, label %wide.done
+lower.body:
+  %lower.next = sub i64 %lower.index, 1
+  %lower.slot = getelementptr inbounds i64, ptr %limbs, i64 %lower.next
+  %lower.value = load i64, ptr %lower.slot, align 8
+  %cursor.next = call ptr @kith_write_digits(ptr %cursor, i64 %lower.value, i64 9)
+  br label %lower
+wide.done:
+  br label %point
+point:
+  %end = phi ptr [ %narrow.end, %narrow ], [ %cursor, %wide.done ]
+  %part = phi i64 [ %fraction.final, %narrow ], [ 0, %wide.done ]
+  store i8 46, ptr %end, align 1
+  %part.start = getelementptr inbounds i8, ptr %end, i64 1
+  %part.end = call ptr @kith_write_digits(ptr %part.start, i64 %part, i64 9)
+  store i8 0, ptr %part.end, align 1
+  %end.int = ptrtoint ptr %part.end to i64
+  %out.int = ptrtoint ptr %out to i64
+  %length = sub i64 %end.int, %out.int
+  ret i64 %length
+}
+
+define internal void @kith_print_f64(double %value) {
+entry:
+  %buffer = alloca [352 x i8], align 1
+  %length = call i64 @kith_float_text(double %value, ptr %buffer)
   call void @kith_print(ptr %buffer)
   ret void
 }
+)LLVM" R"LLVM(
 
 define internal double @kith_parse_float(ptr %text) {
 entry:
@@ -5107,81 +5241,8 @@ finish:
 
 define internal void @kith_print_err_f64(double %value) {
 entry:
-  %buffer = alloca [10 x i8], align 1
-  %negative = fcmp olt double %value, 0.000000e+00
-  %negated = fsub double 0.000000e+00, %value
-  %absolute = select i1 %negative, double %negated, double %value
-  %whole = fptoui double %absolute to i64
-  %whole.fp = uitofp i64 %whole to double
-  %fraction = fsub double %absolute, %whole.fp
-  %scaled.base = fmul double %fraction, 1.000000e+09
-  %scaled.fp = fadd double %scaled.base, 5.000000e-01
-  %scaled = fptoui double %scaled.fp to i64
-  %carry = icmp eq i64 %scaled, 1000000000
-  %whole.next = add i64 %whole, 1
-  %whole.final = select i1 %carry, i64 %whole.next, i64 %whole
-  %fraction.final = select i1 %carry, i64 0, i64 %scaled
-  br i1 %negative, label %print.sign, label %print.whole
-print.sign:
-  call void @kith_print_err(ptr getelementptr inbounds ([2 x i8], ptr @kith_minus, i64 0, i64 0))
-  br label %print.whole
-print.whole:
-  call void @kith_print_err_i64(i64 %whole.final)
-  call void @kith_print_err(ptr getelementptr inbounds ([2 x i8], ptr @kith_decimal, i64 0, i64 0))
-  %d0 = udiv i64 %fraction.final, 100000000
-  %r0 = urem i64 %fraction.final, 100000000
-  %c0i = add i64 %d0, 48
-  %c0 = trunc i64 %c0i to i8
-  %p0 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 0
-  store i8 %c0, ptr %p0, align 1
-  %d1 = udiv i64 %r0, 10000000
-  %r1 = urem i64 %r0, 10000000
-  %c1i = add i64 %d1, 48
-  %c1 = trunc i64 %c1i to i8
-  %p1 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 1
-  store i8 %c1, ptr %p1, align 1
-  %d2 = udiv i64 %r1, 1000000
-  %r2 = urem i64 %r1, 1000000
-  %c2i = add i64 %d2, 48
-  %c2 = trunc i64 %c2i to i8
-  %p2 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 2
-  store i8 %c2, ptr %p2, align 1
-  %d3 = udiv i64 %r2, 100000
-  %r3 = urem i64 %r2, 100000
-  %c3i = add i64 %d3, 48
-  %c3 = trunc i64 %c3i to i8
-  %p3 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 3
-  store i8 %c3, ptr %p3, align 1
-  %d4 = udiv i64 %r3, 10000
-  %r4 = urem i64 %r3, 10000
-  %c4i = add i64 %d4, 48
-  %c4 = trunc i64 %c4i to i8
-  %p4 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 4
-  store i8 %c4, ptr %p4, align 1
-  %d5 = udiv i64 %r4, 1000
-  %r5 = urem i64 %r4, 1000
-  %c5i = add i64 %d5, 48
-  %c5 = trunc i64 %c5i to i8
-  %p5 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 5
-  store i8 %c5, ptr %p5, align 1
-  %d6 = udiv i64 %r5, 100
-  %r6 = urem i64 %r5, 100
-  %c6i = add i64 %d6, 48
-  %c6 = trunc i64 %c6i to i8
-  %p6 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 6
-  store i8 %c6, ptr %p6, align 1
-  %d7 = udiv i64 %r6, 10
-  %r7 = urem i64 %r6, 10
-  %c7i = add i64 %d7, 48
-  %c7 = trunc i64 %c7i to i8
-  %p7 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 7
-  store i8 %c7, ptr %p7, align 1
-  %c8i = add i64 %r7, 48
-  %c8 = trunc i64 %c8i to i8
-  %p8 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 8
-  store i8 %c8, ptr %p8, align 1
-  %p9 = getelementptr inbounds [10 x i8], ptr %buffer, i64 0, i64 9
-  store i8 0, ptr %p9, align 1
+  %buffer = alloca [352 x i8], align 1
+  %length = call i64 @kith_float_text(double %value, ptr %buffer)
   call void @kith_print_err(ptr %buffer)
   ret void
 }
@@ -7066,91 +7127,15 @@ fail:
 
 define internal ptr @kith_string_from_f64(double %x) {
 entry:
+  %buffer = alloca [352 x i8], align 1
+  %length = call i64 @kith_float_text(double %x, ptr %buffer)
+  %size = add i64 %length, 1
   %heap = call ptr @GetProcessHeap()
-  %bits = bitcast double %x to i64
-  %signbit = lshr i64 %bits, 63
-  %neg = icmp ne i64 %signbit, 0
-  %cleared = shl i64 %bits, 1
-  %magbits = lshr i64 %cleared, 1
-  %mag = bitcast i64 %magbits to double
-  %intpart = fptosi double %mag to i64
-  %intdbl = sitofp i64 %intpart to double
-  %fracdbl = fsub double %mag, %intdbl
-  %scaled = fmul double %fracdbl, 1.0e9
-  %rounded = fadd double %scaled, 0.5
-  %frac = fptosi double %rounded to i64
-  %carry = icmp eq i64 %frac, 1000000000
-  %fracadj = select i1 %carry, i64 0, i64 %frac
-  %intbump = select i1 %carry, i64 1, i64 0
-  %intfixed = add i64 %intpart, %intbump
-  %intneg = icmp slt i64 %intfixed, 0
-  %intmag = sub i64 0, %intfixed
-  %intabs = select i1 %intneg, i64 %intmag, i64 %intfixed
-  br label %count
-count:
-  %n = phi i64 [ %intabs, %entry ], [ %n.next, %count ]
-  %digits = phi i64 [ 0, %entry ], [ %digits.next, %count ]
-  %n.next = udiv i64 %n, 10
-  %digits.next = add i64 %digits, 1
-  %cdone = icmp eq i64 %n.next, 0
-  br i1 %cdone, label %sized, label %count
-sized:
-  %neglen = select i1 %neg, i64 1, i64 0
-  %extralen = select i1 %intneg, i64 1, i64 0
-  %intlen0 = add i64 %digits.next, %extralen
-  %withdot = add i64 %intlen0, 10
-  %total = add i64 %withdot, %neglen
-  %size = add i64 %total, 1
-  %out = call ptr @HeapAlloc(ptr %heap, i32 8, i64 %size)
-  %out.null = icmp eq ptr %out, null
-  br i1 %out.null, label %fail, label %head
-head:
-  %negged = icmp eq i1 %neg, true
-  br i1 %negged, label %sign, label %intfill
-sign:
-  store i8 45, ptr %out, align 1
-  %signed = getelementptr inbounds i8, ptr %out, i64 1
-  br label %intfill
-intfill:
-  %base = phi ptr [ %out, %head ], [ %signed, %sign ]
-  %istart = getelementptr inbounds i8, ptr %base, i64 %extralen
-  %iend = getelementptr inbounds i8, ptr %istart, i64 %digits.next
-  br label %iloop
-iloop:
-  %v = phi i64 [ %intabs, %intfill ], [ %v.next, %iloop ]
-  %p = phi ptr [ %iend, %intfill ], [ %p.next, %iloop ]
-  %k = phi i64 [ %digits.next, %intfill ], [ %k.next, %iloop ]
-  %p.next = getelementptr i8, ptr %p, i64 -1
-  %d = urem i64 %v, 10
-  %digit = add i64 %d, 48
-  %ch = trunc i64 %digit to i8
-  store i8 %ch, ptr %p.next, align 1
-  %v.next = udiv i64 %v, 10
-  %k.next = sub i64 %k, 1
-  %kdone = icmp eq i64 %k.next, 0
-  br i1 %kdone, label %dot, label %iloop
-dot:
-  %dpos = getelementptr inbounds i8, ptr %istart, i64 %digits.next
-  store i8 46, ptr %dpos, align 1
-  %fstart = getelementptr inbounds i8, ptr %dpos, i64 1
-  %fend = getelementptr inbounds i8, ptr %fstart, i64 9
-  br label %floop
-floop:
-  %f = phi i64 [ %fracadj, %dot ], [ %f.next, %floop ]
-  %fp = phi ptr [ %fend, %dot ], [ %fp.next, %floop ]
-  %fc = phi i64 [ 9, %dot ], [ %fc.next, %floop ]
-  %fp.next = getelementptr i8, ptr %fp, i64 -1
-  %fd = urem i64 %f, 10
-  %fdigit = add i64 %fd, 48
-  %fch = trunc i64 %fdigit to i8
-  store i8 %fch, ptr %fp.next, align 1
-  %f.next = udiv i64 %f, 10
-  %fc.next = sub i64 %fc, 1
-  %fdone = icmp eq i64 %fc.next, 0
-  br i1 %fdone, label %fin, label %floop
-fin:
-  %nul = getelementptr inbounds i8, ptr %out, i64 %total
-  store i8 0, ptr %nul, align 1
+  %out = call ptr @HeapAlloc(ptr %heap, i32 0, i64 %size)
+  %failed = icmp eq ptr %out, null
+  br i1 %failed, label %fail, label %copy
+copy:
+  call void @kith_memcpy(ptr %out, ptr %buffer, i64 %size)
   ret ptr %out
 fail:
   ret ptr null
@@ -8442,10 +8427,42 @@ entry:
 
 define internal double @kith_math_pow(double %base, double %exp) {
 entry:
-  %logv = call double @kith_math_log(double %base)
-  %scaled = fmul double %logv, %exp
-  %result = call double @kith_math_exp(double %scaled)
-  ret double %result
+  %value = alloca double, align 8
+  %times = alloca double, align 8
+  %none = fcmp oeq double %exp, 0.000000e+00
+  br i1 %none, label %one, label %check
+one:
+  ret double 1.000000e+00
+check:
+  %zero = fcmp oeq double %base, 0.000000e+00
+  br i1 %zero, label %at.zero, label %general
+at.zero:
+  %up = fcmp ogt double %exp, 0.000000e+00
+  %edge = select i1 %up, double 0.000000e+00, double 0x7FF0000000000000
+  ret double %edge
+general:
+  %size = call double @llvm.fabs.f64(double %base)
+  store double %size, ptr %value, align 8
+  store double %exp, ptr %times, align 8
+  call void asm sideeffect inteldialect "fld qword ptr $1\0A\09fld qword ptr $0\0A\09fyl2x\0A\09fld st(0)\0A\09frndint\0A\09fsub st(1), st(0)\0A\09fxch st(1)\0A\09f2xm1\0A\09fld1\0A\09faddp st(1), st(0)\0A\09fscale\0A\09fstp st(1)\0A\09fstp qword ptr $0", "*m,*m,~{dirflag},~{fpsr},~{flags},~{st},~{st(1)},~{st(2)},~{st(3)},~{st(4)},~{st(5)},~{st(6)},~{st(7)}"(ptr elementtype(double) %value, ptr elementtype(double) %times)
+  %magnitude = load double, ptr %value, align 8
+  %negative = fcmp olt double %base, 0.000000e+00
+  br i1 %negative, label %signed, label %done
+signed:
+  %whole = call double @llvm.trunc.f64(double %exp)
+  %integral = fcmp oeq double %whole, %exp
+  br i1 %integral, label %parity, label %invalid
+invalid:
+  ret double 0x7FF8000000000000
+parity:
+  %half = fmul double %exp, 5.000000e-01
+  %half.whole = call double @llvm.trunc.f64(double %half)
+  %odd = fcmp une double %half, %half.whole
+  %flipped = fneg double %magnitude
+  %signed.result = select i1 %odd, double %flipped, double %magnitude
+  ret double %signed.result
+done:
+  ret double %magnitude
 }
 )LLVM";
 }

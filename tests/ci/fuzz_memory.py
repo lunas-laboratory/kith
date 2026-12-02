@@ -240,7 +240,11 @@ class Generator:
         return self.fresh(kind, depth)
 
     def derived_text(self, depth):
-        form = self.choose.randrange(5)
+        form = self.choose.randrange(6)
+        if form == 5:
+            source, run = self.make(TEXT, depth)
+            spec = self.choose.choice([">6", "<5", "^7", ".3", "^4"])
+            return f'"{{{source}:{spec}}}"', lambda scope: format(run(scope), spec)
         if form == 0:
             source, run = self.make(TEXT, depth)
             return f"string.upper({source})", lambda scope: run(scope).upper()
@@ -336,6 +340,15 @@ class Generator:
         return self.output()
 
     def test(self):
+        lists = self.variables(LIST)
+        if lists and self.choose.random() < 0.25:
+            name = self.choose.choice(lists)
+            source, run = self.make(TEXT, 1)
+
+            def has(scope):
+                values = scope.get(name)
+                return run(scope) in values
+            return f"{name}.has({source})", has
         source, run = self.make(TEXT, 1)
         size = self.choose.randrange(1, 8)
         if self.choose.random() < 0.5:
@@ -463,7 +476,9 @@ class Generator:
                         scope.set(target, scope.get(name).pop())
                 return ([f"if {name}.length > 0 {{", f"    {target} = array.pop({name})", "}"],
                         take)
-        if roll < 0.55 and part == TEXT:
+        if roll < 0.7:
+            return self.reorder_list(name, part, source, run)
+        if roll < 0.78 and part == TEXT:
             def add(scope):
                 owner = scope.get(name)
                 value = run(scope)
@@ -481,6 +496,31 @@ class Generator:
         start = f"{name} = " if assign else ""
         return ([f"if {name}.length < {MOST_ITEMS} {{",
                  f"    {start}array.push({name}, {source})", "}"], push)
+
+    def reorder_list(self, name, part, source, run):
+        choice = self.choose.randrange(4)
+        if choice == 0 and part == TEXT:
+            return [f"{name}.sort()"], lambda scope: scope.get(name).sort()
+        if choice == 1:
+            return [f"{name}.reverse()"], lambda scope: scope.get(name).reverse()
+        position = self.choose.randint(0, 2)
+        targets = [other for other in self.variables(part) if not other.startswith("item")]
+        if choice == 2 and targets:
+            target = self.choose.choice(targets)
+
+            def take(scope):
+                owner = scope.get(name)
+                if len(owner) > position:
+                    scope.set(target, owner.pop(position))
+            return ([f"if {name}.length > {position} {{",
+                     f"    {target} = {name}.pop({position})", "}"], take)
+
+        def put(scope):
+            owner = scope.get(name)
+            if len(owner) < MOST_ITEMS and len(owner) >= position:
+                owner.insert(position, run(scope))
+        return ([f"if {name}.length < {MOST_ITEMS} && {name}.length >= {position} {{",
+                 f"    {name}.insert({position}, {source})", "}"], put)
 
     def output(self):
         kind = self.choose.choice(KINDS)

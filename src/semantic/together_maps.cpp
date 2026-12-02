@@ -192,7 +192,9 @@ bool LoopPlanner::mayChange(const Expr& key, const Stmt& statement) const {
         if (call.kind != Expr::Kind::Call) return false;
         if (const Effects* callee = effects_.effects(call.text)) return callee->changes.any();
         const bool changes = call.text == "array.push" || call.text == "array.concat" ||
-            call.text == "array.pop" || call.text == "write" || call.text == "map.remove";
+            call.text == "array.pop" || call.text == "write" || call.text == "map.remove" ||
+            call.text == "array.insert" || call.text == "array.sort" ||
+            call.text == "array.reverse";
         return changes && !(call.arguments.front()->kind == Expr::Kind::Index &&
                             isSharedMap(*call.arguments.front()->left));
     };

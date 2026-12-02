@@ -92,6 +92,7 @@ public:
     void cqo();
     void cdq();
     void idiv(int size, int reg);
+    void imulWide(int size, int reg);
     void div(int size, int reg);
     void setcc(Cc cc, int reg);
     void cmov(Cc cc, int dst, int src);

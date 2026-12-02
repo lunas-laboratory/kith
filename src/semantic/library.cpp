@@ -1,0 +1,964 @@
+#include "library.hpp"
+#include "../frontend/ast_walk.hpp"
+#include "../frontend/parser.hpp"
+#include "maps.hpp"
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace kith {
+namespace {
+const char* const kListRuntime = R"KITH(
+func _kith_list_room(list, needed) {
+    items = memory.read(list + 8)
+    room = memory.read(list + 16)
+    if room >= needed {
+        return items
+    }
+    next = room * 2 + 4
+    if next < needed {
+        next = needed
+    }
+    fresh = 0
+    if items == list + 24 {
+        fresh = int(memory.allocate(next * 8))
+        memory.copy(fresh, items, memory.read(list) * 8)
+    } else {
+        fresh = int(memory.resize(items, next * 8))
+    }
+    memory.write(list + 8, fresh)
+    memory.write(list + 16, next)
+    return fresh
+}
+
+func _kith_list_insert(list, at, value, place) {
+    count = memory.read(list)
+    if at < 0 || at > count {
+        _kith.fail(string.concat(place, ": error: cannot insert at list position {at} in a list of length {count}\n"))
+    }
+    items = _kith_list_room(list, count + 1)
+    i = count
+    while i > at {
+        memory.write(items + i * 8, memory.read(items + i * 8 - 8))
+        i -= 1
+    }
+    memory.write(items + at * 8, value)
+    memory.write(list, count + 1)
+    return list
+}
+
+func _kith_list_take(list, at, place) {
+    count = memory.read(list)
+    if at < 0 || at >= count {
+        _kith.fail(string.concat(place, ": error: list position {at} is outside the list of length {count}\n"))
+    }
+    items = memory.read(list + 8)
+    value = memory.read(items + at * 8)
+    last = count - 1
+    i = at
+    while i < last {
+        memory.write(items + i * 8, memory.read(items + i * 8 + 8))
+        i += 1
+    }
+    memory.write(list, last)
+    return value
+}
+
+func _kith_list_reverse(list) {
+    low = memory.read(list + 8)
+    high = low + (memory.read(list) - 1) * 8
+    while low < high {
+        first = memory.read(low)
+        memory.write(low, memory.read(high))
+        memory.write(high, first)
+        low += 8
+        high -= 8
+    }
+    return list
+}
+
+func _kith_text_order(a, b) {
+    if a == b {
+        return 0
+    }
+    while true {
+        x = memory.read8(a)
+        y = memory.read8(b)
+        if x != y {
+            return x - y
+        }
+        if x == 0 {
+            return 0
+        }
+        a += 1
+        b += 1
+    }
+    return 0
+}
+
+func _kith_list_find(list, value, kind) {
+    count = memory.read(list)
+    items = memory.read(list + 8)
+    i = 0
+    if kind == 1 {
+        wanted = _kith.value(value)
+        while i < count {
+            if _kith.value(memory.read(items + i * 8)) == wanted {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+    if kind == 2 {
+        while i < count {
+            if _kith_text_order(memory.read(items + i * 8), value) == 0 {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+    while i < count {
+        if memory.read(items + i * 8) == value {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+func _kith_sort_flip(items, count) {
+    at = items
+    end = items + count * 8
+    while at < end {
+        bits = memory.read(at)
+        memory.write(at, bits ^ ((bits >> 63) >>> 1))
+        at += 8
+    }
+    return 0
+}
+
+func _kith_sort_insert(items, low, high) {
+    i = low + 1
+    while i < high {
+        value = memory.read(items + i * 8)
+        j = i
+        while j > low && memory.read(items + j * 8 - 8) > value {
+            memory.write(items + j * 8, memory.read(items + j * 8 - 8))
+            j -= 1
+        }
+        memory.write(items + j * 8, value)
+        i += 1
+    }
+    return 0
+}
+
+func _kith_sort_radix(items, count) {
+    counts = int(memory.allocate(16384))
+    memory.clear(counts, 16384)
+    sign = 0x8000000000000000
+    at = items
+    end = items + count * 8
+    while at < end {
+        key = memory.read(at) ^ sign
+        slot = counts + (key & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 2048 + ((key >>> 8) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 4096 + ((key >>> 16) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 6144 + ((key >>> 24) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 8192 + ((key >>> 32) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 10240 + ((key >>> 40) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 12288 + ((key >>> 48) & 255) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        slot = counts + 14336 + (key >>> 56) * 8
+        memory.write(slot, memory.read(slot) + 1)
+        at += 8
+    }
+    spare = int(memory.allocate(count * 8))
+    source = items
+    target = spare
+    round = 0
+    while round < 8 {
+        table = counts + round * 2048
+        shift = round * 8
+        first = ((memory.read(source) ^ sign) >>> shift) & 255
+        if memory.read(table + first * 8) != count {
+            total = 0
+            digit = 0
+            while digit < 256 {
+                slot = table + digit * 8
+                here = memory.read(slot)
+                memory.write(slot, total)
+                total += here
+                digit += 1
+            }
+            at = source
+            end = source + count * 8
+            while at < end {
+                value = memory.read(at)
+                slot = table + (((value ^ sign) >>> shift) & 255) * 8
+                place = memory.read(slot)
+                memory.write(target + place * 8, value)
+                memory.write(slot, place + 1)
+                at += 8
+            }
+            swap = source
+            source = target
+            target = swap
+        }
+        round += 1
+    }
+    if source != items {
+        memory.copy(items, source, count * 8)
+    }
+    memory.free(spare)
+    memory.free(counts)
+    return 0
+}
+
+func _kith_sort_quick(items, low, high, depth) {
+    while high - low > 24 {
+        if depth == 0 {
+            _kith_sort_radix(items + low * 8, high - low)
+            return 0
+        }
+        depth -= 1
+        a = memory.read(items + low * 8)
+        b = memory.read(items + (low + (high - low) / 2) * 8)
+        c = memory.read(items + high * 8 - 8)
+        if a > b {
+            swap = a
+            a = b
+            b = swap
+        }
+        if b > c {
+            b = c
+        }
+        if a > b {
+            b = a
+        }
+        i = low - 1
+        j = high
+        while true {
+            i += 1
+            while memory.read(items + i * 8) < b {
+                i += 1
+            }
+            j -= 1
+            while memory.read(items + j * 8) > b {
+                j -= 1
+            }
+            if i >= j {
+                break
+            }
+            swap = memory.read(items + i * 8)
+            memory.write(items + i * 8, memory.read(items + j * 8))
+            memory.write(items + j * 8, swap)
+        }
+        if j + 1 - low < high - j - 1 {
+            _kith_sort_quick(items, low, j + 1, depth)
+            low = j + 1
+        } else {
+            _kith_sort_quick(items, j + 1, high, depth)
+            high = j + 1
+        }
+    }
+    _kith_sort_insert(items, low, high)
+    return 0
+}
+
+func _kith_sort_texts(items, count) {
+    start = 0
+    while start < count {
+        stop = start + 16
+        if stop > count {
+            stop = count
+        }
+        i = start + 1
+        while i < stop {
+            value = memory.read(items + i * 8)
+            j = i
+            while j > start && _kith_text_order(memory.read(items + j * 8 - 8), value) > 0 {
+                memory.write(items + j * 8, memory.read(items + j * 8 - 8))
+                j -= 1
+            }
+            memory.write(items + j * 8, value)
+            i += 1
+        }
+        start = stop
+    }
+    if count <= 16 {
+        return 0
+    }
+    spare = int(memory.allocate(count * 8))
+    source = items
+    target = spare
+    width = 16
+    while width < count {
+        start = 0
+        while start < count {
+            middle = start + width
+            if middle > count {
+                middle = count
+            }
+            stop = middle + width
+            if stop > count {
+                stop = count
+            }
+            left = start
+            right = middle
+            out = start
+            while left < middle && right < stop {
+                first = memory.read(source + left * 8)
+                second = memory.read(source + right * 8)
+                if _kith_text_order(second, first) < 0 {
+                    memory.write(target + out * 8, second)
+                    right += 1
+                } else {
+                    memory.write(target + out * 8, first)
+                    left += 1
+                }
+                out += 1
+            }
+            while left < middle {
+                memory.write(target + out * 8, memory.read(source + left * 8))
+                left += 1
+                out += 1
+            }
+            while right < stop {
+                memory.write(target + out * 8, memory.read(source + right * 8))
+                right += 1
+                out += 1
+            }
+            start = stop
+        }
+        swap = source
+        source = target
+        target = swap
+        width *= 2
+    }
+    if source != items {
+        memory.copy(items, source, count * 8)
+    }
+    memory.free(spare)
+    return 0
+}
+
+func _kith_list_sort(list, kind) {
+    count = memory.read(list)
+    if count < 2 {
+        return list
+    }
+    items = memory.read(list + 8)
+    if kind == 2 {
+        _kith_sort_texts(items, count)
+        return list
+    }
+    if kind == 1 {
+        _kith_sort_flip(items, count)
+    }
+    if count >= 4096 {
+        _kith_sort_radix(items, count)
+    } else {
+        depth = 0
+        size = count
+        while size > 1 {
+            depth += 2
+            size = size >>> 1
+        }
+        _kith_sort_quick(items, 0, count, depth)
+    }
+    if kind == 1 {
+        _kith_sort_flip(items, count)
+    }
+    return list
+}
+)KITH";
+
+const char* const kFormatRuntime = R"KITH(
+func _kith_fmt_reverse(buffer, low, high) {
+    high -= 1
+    while low < high {
+        first = memory.read8(buffer + low)
+        memory.write8(buffer + low, memory.read8(buffer + high))
+        memory.write8(buffer + high, first)
+        low += 1
+        high -= 1
+    }
+    return 0
+}
+
+func _kith_fmt_whole(buffer, at, value, kind) {
+    start = at
+    if kind <= 1 {
+        if value > 0 {
+            value = -value
+        }
+        while true {
+            memory.write8(buffer + at, 48 - value % 10)
+            at += 1
+            value = value / 10
+            if value == 0 {
+                break
+            }
+        }
+    } else {
+        shift = 4
+        mask = 15
+        letters = 87
+        if kind == 3 {
+            letters = 55
+        } elif kind == 4 {
+            shift = 1
+            mask = 1
+        } elif kind == 5 {
+            shift = 3
+            mask = 7
+        }
+        while true {
+            digit = value & mask
+            if digit < 10 {
+                memory.write8(buffer + at, 48 + digit)
+            } else {
+                memory.write8(buffer + at, letters + digit)
+            }
+            at += 1
+            value = value >>> shift
+            if value == 0 {
+                break
+            }
+        }
+    }
+    _kith_fmt_reverse(buffer, start, at)
+    return at
+}
+
+func _kith_fmt_group(buffer, whole, size) {
+    commas = (whole - 1) / 3
+    if commas <= 0 {
+        return size
+    }
+    at = size - 1
+    while at >= whole {
+        memory.write8(buffer + at + commas, memory.read8(buffer + at))
+        at -= 1
+    }
+    read = whole - 1
+    write = whole - 1 + commas
+    placed = 0
+    while read >= 0 {
+        memory.write8(buffer + write, memory.read8(buffer + read))
+        write -= 1
+        read -= 1
+        placed += 1
+        if placed % 3 == 0 && read >= 0 {
+            memory.write8(buffer + write, 44)
+            write -= 1
+        }
+    }
+    return size + commas
+}
+
+func _kith_fmt_zeros(buffer, at, count) {
+    repeat count {
+        memory.write8(buffer + at, 48)
+        at += 1
+    }
+    return at
+}
+
+func _kith_fmt_fixed(buffer, at, x, digits) {
+    if x > 1.7976931348623157e308 {
+        memory.write8(buffer + at, 105)
+        memory.write8(buffer + at + 1, 110)
+        memory.write8(buffer + at + 2, 102)
+        return at + 3
+    }
+    if x >= 1000000000000000000.0 {
+        bits = _kith.bits(x)
+        shift = ((bits >>> 52) & 2047) - 1075
+        significand = (bits & 0x000FFFFFFFFFFFFF) | 0x0010000000000000
+        limbs = int(memory.allocate(320))
+        memory.write(limbs, significand % 1000000000)
+        memory.write(limbs + 8, significand / 1000000000)
+        count = 2
+        while shift > 0 {
+            step = 29
+            if shift < 29 {
+                step = shift
+            }
+            shift -= step
+            carry = 0
+            for i = 0 to count {
+                total = (memory.read(limbs + i * 8) << step) + carry
+                memory.write(limbs + i * 8, total % 1000000000)
+                carry = total / 1000000000
+            }
+            if carry != 0 {
+                memory.write(limbs + count * 8, carry)
+                count += 1
+            }
+        }
+        count -= 1
+        at = _kith_fmt_whole(buffer, at, memory.read(limbs + count * 8), 1)
+        while count > 0 {
+            count -= 1
+            part = memory.read(limbs + count * 8)
+            place = at + 8
+            repeat 9 {
+                memory.write8(buffer + place, 48 + part % 10)
+                part = part / 10
+                place -= 1
+            }
+            at += 9
+        }
+        memory.free(limbs)
+        if digits > 0 {
+            memory.write8(buffer + at, 46)
+            at = _kith_fmt_zeros(buffer, at + 1, digits)
+        }
+        return at
+    }
+    whole = int(x)
+    scale = 1
+    repeat digits {
+        scale *= 10
+    }
+    fraction = int((x - float(whole)) * float(scale) + 0.5)
+    if fraction >= scale {
+        fraction -= scale
+        whole += 1
+    }
+    at = _kith_fmt_whole(buffer, at, whole, 1)
+    if digits > 0 {
+        memory.write8(buffer + at, 46)
+        at += digits
+        place = at
+        repeat digits {
+            memory.write8(buffer + place, 48 + fraction % 10)
+            fraction = fraction / 10
+            place -= 1
+        }
+        at += 1
+    }
+    return at
+}
+
+func _kith_fmt_number(value, flags, digits, width) {
+    kind = flags >> 8
+    room = width + 520
+    buffer = int(memory.allocate(room * 2))
+    size = 0
+    negative = 0
+    if kind >= 6 {
+        if value < 0 {
+            negative = 1
+        }
+        if (value & 0x7FF0000000000000) == 0x7FF0000000000000 && (value & 0x000FFFFFFFFFFFFF) != 0 {
+            negative = 0
+            memory.write8(buffer, 110)
+            memory.write8(buffer + 1, 97)
+            memory.write8(buffer + 2, 110)
+            size = 3
+        } else {
+            x = math.abs(_kith.value(value))
+            if kind == 7 {
+                x = x * 100.0
+            }
+            size = _kith_fmt_fixed(buffer, 0, x, digits)
+            if (flags & 8) != 0 {
+                whole = 0
+                while whole < size && memory.read8(buffer + whole) != 46 {
+                    whole += 1
+                }
+                size = _kith_fmt_group(buffer, whole, size)
+            }
+        }
+        if kind == 7 {
+            memory.write8(buffer + size, 37)
+            size += 1
+        }
+    } else {
+        if kind <= 1 && value < 0 {
+            negative = 1
+        }
+        size = _kith_fmt_whole(buffer, 0, value, kind)
+        if kind <= 1 && (flags & 8) != 0 {
+            size = _kith_fmt_group(buffer, size, size)
+        }
+    }
+    prefix = 0
+    if (flags & 16) != 0 && kind >= 2 && kind <= 5 {
+        prefix = 2
+    }
+    pad = width - size - negative - prefix
+    if pad < 0 {
+        pad = 0
+    }
+    align = flags & 3
+    left = pad
+    if align == 1 {
+        left = 0
+    } elif align == 3 {
+        left = pad / 2
+    }
+    zero = (flags & 4) != 0 && align == 0
+    out = buffer + room
+    at = 0
+    if zero == 0 {
+        repeat left {
+            memory.write8(out + at, 32)
+            at += 1
+        }
+    }
+    if negative {
+        memory.write8(out + at, 45)
+        at += 1
+    }
+    if prefix > 0 {
+        letter = 120
+        if kind == 3 {
+            letter = 88
+        } elif kind == 4 {
+            letter = 98
+        } elif kind == 5 {
+            letter = 111
+        }
+        memory.write8(out + at, 48)
+        memory.write8(out + at + 1, letter)
+        at += 2
+    }
+    if zero {
+        at = _kith_fmt_zeros(out, at, pad)
+    }
+    memory.copy(out + at, buffer, size)
+    at += size
+    if zero == 0 {
+        repeat pad - left {
+            memory.write8(out + at, 32)
+            at += 1
+        }
+    }
+    memory.write8(out + at, 0)
+    text = memory.read_string(out)
+    memory.free(buffer)
+    return text
+}
+
+func _kith_fmt_text(text, flags, limit, width) {
+    size = 0
+    count = 0
+    while true {
+        byte = memory.read8(text + size)
+        if byte == 0 {
+            break
+        }
+        if (byte & 192) != 128 {
+            if count == limit {
+                break
+            }
+            count += 1
+        }
+        size += 1
+    }
+    pad = width - count
+    if pad < 0 {
+        pad = 0
+    }
+    align = flags & 3
+    left = 0
+    if align == 2 {
+        left = pad
+    } elif align == 3 {
+        left = pad / 2
+    }
+    fill = 32
+    if (flags & 4) != 0 {
+        fill = 48
+    }
+    out = int(memory.allocate(size + pad + 1))
+    at = 0
+    repeat left {
+        memory.write8(out + at, fill)
+        at += 1
+    }
+    memory.copy(out + at, text, size)
+    at += size
+    repeat pad - left {
+        memory.write8(out + at, fill)
+        at += 1
+    }
+    memory.write8(out + at, 0)
+    result = memory.read_string(out)
+    memory.free(out)
+    return result
+}
+)KITH";
+
+bool isLibraryFunction(const std::string& name) {
+    return name.rfind("_kith_list_", 0) == 0 || name.rfind("_kith_sort_", 0) == 0 ||
+        name.rfind("_kith_fmt_", 0) == 0 || name == "_kith_text_order";
+}
+
+ExprPtr integer(std::int64_t value, const SourcePos& pos) {
+    auto expression = std::make_unique<Expr>();
+    expression->type = ValueType::Integer;
+    expression->pos = pos;
+    expression->integer = value;
+    return expression;
+}
+
+ExprPtr text(const std::string& value, const SourcePos& pos) {
+    auto expression = std::make_unique<Expr>();
+    expression->kind = Expr::Kind::String;
+    expression->type = ValueType::String;
+    expression->pos = pos;
+    expression->stringParts.push_back({value, nullptr, pos});
+    return expression;
+}
+
+ExprPtr call(const char* name, const Type& type, const SourcePos& pos,
+             std::vector<ExprPtr> arguments) {
+    auto expression = std::make_unique<Expr>();
+    expression->kind = Expr::Kind::Call;
+    expression->text = name;
+    expression->type = type;
+    expression->pos = pos;
+    expression->arguments = std::move(arguments);
+    return expression;
+}
+
+ExprPtr wrap(const char* name, const Type& type, ExprPtr value) {
+    const SourcePos pos = value->pos;
+    std::vector<ExprPtr> arguments;
+    arguments.push_back(std::move(value));
+    return call(name, type, pos, std::move(arguments));
+}
+
+std::int64_t itemKind(const Type& list) {
+    const ValueType item = list.elementType().kind;
+    return item == ValueType::Float ? 1 : item == ValueType::String ? 2 : 0;
+}
+
+ExprPtr lowerListCall(Expr& expression) {
+    auto& arguments = expression.arguments;
+    const SourcePos pos = expression.pos;
+    const std::string& name = expression.text;
+    if (name == "array.sort" || name == "array.reverse") {
+        const Type list = arguments[0]->type;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.bits", ValueType::Integer, std::move(arguments[0])));
+        if (name == "array.sort") passed.push_back(integer(itemKind(list), pos));
+        return wrap("_kith.value", list,
+            call(name == "array.sort" ? "_kith_list_sort" : "_kith_list_reverse",
+                 ValueType::Integer, pos, std::move(passed)));
+    }
+    if (name == "array.find" || name == "array.has") {
+        const Type list = arguments[0]->type;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.bits", ValueType::Integer, std::move(arguments[0])));
+        passed.push_back(mapValueBits(std::move(arguments[1]), list.elementType().kind));
+        passed.push_back(integer(itemKind(list), pos));
+        ExprPtr found = call("_kith_list_find", ValueType::Integer, pos, std::move(passed));
+        if (name == "array.find") return found;
+        auto test = std::make_unique<Expr>();
+        test->kind = Expr::Kind::Binary;
+        test->type = ValueType::Integer;
+        test->pos = pos;
+        test->text = ">=";
+        test->left = std::move(found);
+        test->right = integer(0, pos);
+        return test;
+    }
+    if (name == "array.insert") {
+        const Type list = arguments[0]->type;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.bits", ValueType::Integer, std::move(arguments[0])));
+        passed.push_back(std::move(arguments[1]));
+        passed.push_back(mapValueBits(std::move(arguments[2]), list.elementType().kind));
+        passed.push_back(text(placeName(pos), pos));
+        return wrap("_kith.value", list,
+                    call("_kith_list_insert", ValueType::Integer, pos, std::move(passed)));
+    }
+    if (name == "array.pop" && arguments.size() == 2) {
+        const Type item = expression.type;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.bits", ValueType::Integer, std::move(arguments[0])));
+        passed.push_back(std::move(arguments[1]));
+        passed.push_back(text(placeName(pos), pos));
+        return wrap("_kith.value", item,
+                    call("_kith_list_take", ValueType::Integer, pos, std::move(passed)));
+    }
+    return nullptr;
+}
+
+void lowerExpression(ExprPtr& expression) {
+    if (!expression) return;
+    lowerExpression(expression->left);
+    lowerExpression(expression->right);
+    for (auto& argument : expression->arguments) lowerExpression(argument);
+    for (auto& part : expression->stringParts) lowerExpression(part.expression);
+    if (expression->kind != Expr::Kind::Call) return;
+    if (expression->text == "_kith.view") expression->text = "_kith.bits";
+    if (ExprPtr lowered = lowerListCall(*expression)) expression = std::move(lowered);
+}
+
+void lowerStatements(std::vector<StmtPtr>& statements);
+
+void lowerStatement(Stmt& statement) {
+    lowerExpression(statement.target);
+    lowerExpression(statement.expression);
+    if (statement.initializer) lowerStatement(*statement.initializer);
+    if (statement.step) lowerStatement(*statement.step);
+    for (auto& branch : statement.branches) {
+        lowerExpression(branch.condition);
+        lowerStatements(branch.body);
+    }
+    lowerStatements(statement.elseBody);
+    lowerStatements(statement.body);
+}
+
+void lowerStatements(std::vector<StmtPtr>& statements) {
+    for (auto& statement : statements) lowerStatement(*statement);
+}
+
+void collectCalls(const Function& function, std::vector<std::string>& found) {
+    visitAllExpressions(function.body, [&](const Expr& expression) {
+        if (expression.kind == Expr::Kind::Call && isLibraryFunction(expression.text))
+            found.push_back(expression.text);
+    });
+}
+
+void dropUnused(Program& program) {
+    std::unordered_map<std::string, const Function*> library;
+    std::vector<std::string> pending;
+    for (const auto& function : program.functions) {
+        if (isLibraryFunction(function.name)) library[function.name] = &function;
+        else collectCalls(function, pending);
+    }
+    if (library.empty()) return;
+    std::unordered_set<std::string> used;
+    while (!pending.empty()) {
+        const std::string name = pending.back();
+        pending.pop_back();
+        if (!used.insert(name).second) continue;
+        const auto found = library.find(name);
+        if (found != library.end()) collectCalls(*found->second, pending);
+    }
+    auto& functions = program.functions;
+    functions.erase(std::remove_if(functions.begin(), functions.end(), [&](const Function& function) {
+        return isLibraryFunction(function.name) && !used.count(function.name);
+    }), functions.end());
+}
+
+void appendRuntime(Program& program, const char* file, const char* source,
+                   Diagnostics& diagnostics) {
+    Parser parser(file, source, diagnostics);
+    Program runtime = parser.parse(false);
+    for (auto& function : runtime.functions) program.functions.push_back(std::move(function));
+}
+}
+
+FormatKind formatKind(std::int64_t flags) {
+    return static_cast<FormatKind>((flags >> 8) & 15);
+}
+
+bool isListHelper(const std::string& name) {
+    return name == "array.sort" || name == "array.reverse" || name == "array.find" ||
+        name == "array.has" || name == "array.insert";
+}
+
+bool isListMethod(const std::string& name) {
+    return name == "push" || name == "pop" || name == "concat" || name == "slice" ||
+        name == "sort" || name == "reverse" || name == "find" || name == "has" ||
+        name == "insert";
+}
+
+bool returnsFirstList(const Expr& call) {
+    return call.kind == Expr::Kind::Call && !call.arguments.empty() &&
+        (call.text == "array.push" || call.text == "array.concat" ||
+         call.text == "array.insert" || call.text == "array.sort" ||
+         call.text == "array.reverse");
+}
+
+bool isFormatProducer(const std::string& name) {
+    return name == "_kith_fmt_number" || name == "_kith_fmt_text";
+}
+
+ExprPtr buildFormatCall(Expr& format) {
+    Expr& value = *format.arguments[0];
+    std::int64_t flags = format.arguments[1]->integer;
+    std::int64_t digits = format.arguments[2]->integer;
+    const std::int64_t width = format.arguments[3]->integer;
+    const SourcePos pos = format.pos;
+    const FormatKind kind = formatKind(flags);
+    const ValueType type = value.type.kind;
+    const bool wholeKind = kind != FormatKind::None && kind != FormatKind::Fixed &&
+        kind != FormatKind::Percent;
+    ExprPtr number;
+    if (type == ValueType::Integer || type == ValueType::Pointer) {
+        number = std::move(format.arguments[0]);
+        if (type == ValueType::Pointer) number = wrap("int", ValueType::Integer, std::move(number));
+        if (wholeKind || (kind == FormatKind::None && digits < 0)) {
+            std::vector<ExprPtr> passed;
+            passed.push_back(std::move(number));
+            passed.push_back(integer(flags, pos));
+            passed.push_back(integer(-1, pos));
+            passed.push_back(integer(width, pos));
+            return call("_kith_fmt_number", ValueType::String, pos, std::move(passed));
+        }
+        number = wrap("float", ValueType::Float, std::move(number));
+    } else if (type == ValueType::Float) {
+        if (wholeKind) return nullptr;
+        number = std::move(format.arguments[0]);
+    } else if (type == ValueType::String) {
+        if (kind != FormatKind::None) return nullptr;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(format.arguments[0])));
+        passed.push_back(integer(flags, pos));
+        passed.push_back(integer(digits, pos));
+        passed.push_back(integer(width, pos));
+        return call("_kith_fmt_text", ValueType::String, pos, std::move(passed));
+    } else {
+        return nullptr;
+    }
+    if (kind == FormatKind::None) {
+        flags |= static_cast<std::int64_t>(FormatKind::Fixed) << 8;
+        if (digits < 0) digits = 9;
+    }
+    if (digits < 0) digits = 6;
+    std::vector<ExprPtr> passed;
+    passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(number)));
+    passed.push_back(integer(flags, pos));
+    passed.push_back(integer(digits, pos));
+    passed.push_back(integer(width, pos));
+    return call("_kith_fmt_number", ValueType::String, pos, std::move(passed));
+}
+
+void addLibraryRuntime(Program& program, Diagnostics& diagnostics) {
+    bool lists = false;
+    bool formats = false;
+    for (const auto& function : program.functions)
+        visitAllExpressions(function.body, [&](const Expr& expression) {
+            if (expression.kind != Expr::Kind::Call) return;
+            const std::string& name = expression.text;
+            formats = formats || name == "_kith.format";
+            lists = lists || isListHelper(name) || name == "map.has" ||
+                (name == "array.pop" && expression.arguments.size() == 2) ||
+                (!name.empty() && name[0] == '.');
+        });
+    if (lists) appendRuntime(program, "<list>", kListRuntime, diagnostics);
+    if (formats) appendRuntime(program, "<format>", kFormatRuntime, diagnostics);
+}
+
+void lowerLibraryCalls(Program& program) {
+    for (auto& function : program.functions) lowerStatements(function.body);
+    dropUnused(program);
+}
+}

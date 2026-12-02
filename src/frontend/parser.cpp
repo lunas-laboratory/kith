@@ -8,6 +8,85 @@ bool isMapMethod(const std::string& method) {
     return method == ".has" || method == ".get" || method == ".remove" ||
         method == ".keys" || method == ".values";
 }
+
+bool isModuleName(const std::string& name) {
+    static const char* const modules[] = {
+        "output", "input", "string", "array", "math", "memory", "file", "env", "rand", "time",
+        "sys", "os", "net", "process", "draw", "proj", "compiler", "map", "_kith"
+    };
+    for (const char* module : modules)
+        if (name == module) return true;
+    return false;
+}
+
+bool formatDigits(const std::string& spec, std::size_t& at, std::int64_t& value) {
+    const std::size_t start = at;
+    value = 0;
+    while (at < spec.size() && spec[at] >= '0' && spec[at] <= '9') {
+        value = value * 10 + (spec[at] - '0');
+        if (value > 4096) return false;
+        ++at;
+    }
+    return at > start;
+}
+
+bool readFormat(const std::string& spec, std::int64_t& flags, std::int64_t& digits,
+                std::int64_t& width) {
+    flags = 0;
+    digits = -1;
+    width = 0;
+    std::size_t at = 0;
+    if (at < spec.size() && (spec[at] == '<' || spec[at] == '>' || spec[at] == '^')) {
+        flags |= spec[at] == '<' ? 1 : spec[at] == '>' ? 2 : 3;
+        ++at;
+    }
+    if (at < spec.size() && spec[at] == '#') {
+        flags |= 16;
+        ++at;
+    }
+    if (at < spec.size() && spec[at] == '0') {
+        flags |= 4;
+        ++at;
+    }
+    if (at < spec.size() && spec[at] >= '1' && spec[at] <= '9' &&
+        !formatDigits(spec, at, width))
+        return false;
+    if (at < spec.size() && spec[at] == ',') {
+        flags |= 8;
+        ++at;
+    }
+    if (at < spec.size() && spec[at] == '.') {
+        ++at;
+        if (!formatDigits(spec, at, digits) || digits > 18) return false;
+    }
+    if (at < spec.size()) {
+        static const std::string kinds = "dxXbof%";
+        const std::size_t kind = kinds.find(spec[at]);
+        if (kind == std::string::npos) return false;
+        flags |= static_cast<std::int64_t>(kind + 1) << 8;
+        ++at;
+    }
+    return at == spec.size() && !spec.empty();
+}
+
+std::size_t formatColon(const std::string& inner) {
+    int depth = 0;
+    std::size_t found = std::string::npos;
+    for (std::size_t at = 0; at < inner.size(); ++at) {
+        const char c = inner[at];
+        if (c == '"') {
+            ++at;
+            while (at < inner.size() && inner[at] != '"') at += inner[at] == '\\' ? 2 : 1;
+        } else if (c == '(' || c == '[' || c == '{') {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '}') {
+            --depth;
+        } else if (c == ':' && depth == 0) {
+            found = at;
+        }
+    }
+    return found;
+}
 }
 
 Parser::Parser(std::string file, std::string source, Diagnostics& diagnostics,
@@ -93,12 +172,23 @@ Program Parser::parse(bool allowEntry) {
             skipNewlines();
             continue;
         }
+        if (check(TokenKind::Identifier) && peek().text == "enum" &&
+            peek(1).kind == TokenKind::Identifier) {
+            if (!topLevel.empty())
+                diagnostics_.error(peek().pos, "K112",
+                    "An enum declaration cannot follow top-level statements.",
+                    "Declare enums, structs and functions first and the top-level statements after them.");
+            ++current_;
+            parseEnum(program);
+            skipNewlines();
+            continue;
+        }
         if (match(TokenKind::Struct)) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
                     "A struct declaration cannot follow top-level statements.",
                     "Declare structs and functions first and the top-level statements after them, or wrap the statements in func main().");
-            program.structs.push_back(parseStruct());
+            program.structs.push_back(parseStruct(program.functions));
             skipNewlines();
             continue;
         }
@@ -193,10 +283,14 @@ Function Parser::parseFunction() {
     function.pos = peek().pos;
     function.name = consume(TokenKind::Identifier, "Expected a function name.").text;
     consume(TokenKind::LeftParen, "Expected ( after the function name.");
+    skipNewlines();
     if (!check(TokenKind::RightParen)) {
         do {
-            function.parameters.push_back(
-                consume(TokenKind::Identifier, "Expected a parameter name.").text);
+            skipNewlines();
+            const Token parameter = consume(TokenKind::Identifier, "Expected a parameter name.");
+            function.parameters.push_back(parameter.text);
+            function.defaults.push_back(parseDefault(parameter, function.defaults));
+            skipNewlines();
         } while (match(TokenKind::Comma));
     }
     consume(TokenKind::RightParen, "Expected ) after function parameters.");
@@ -210,7 +304,83 @@ Function Parser::parseFunction() {
     return function;
 }
 
-StructDef Parser::parseStruct() {
+std::shared_ptr<Expr> Parser::parseDefault(const Token& name,
+                                           const std::vector<std::shared_ptr<Expr>>& earlier) {
+    if (!match(TokenKind::Equal)) {
+        for (const auto& value : earlier)
+            if (value) {
+                diagnostics_.error(name.pos, "K131",
+                    "'" + name.text + "' needs a default value, because a name before it has one.",
+                    "Put the names with default values last, or give '" + name.text +
+                        "' a default too.");
+                break;
+            }
+        return nullptr;
+    }
+    ExprPtr value = parseExpression();
+    if (!isDefaultValue(*value))
+        diagnostics_.error(value->pos, "K131",
+            "The default value of '" + name.text + "' must be fixed when the program is built.",
+            "Use a number, text, true/false, a constant, an enum member, [] or {}.");
+    return std::shared_ptr<Expr>(value.release());
+}
+
+bool Parser::isDefaultValue(const Expr& expression) const {
+    if (isConstantValue(expression)) return true;
+    if (expression.kind == Expr::Kind::ArrayLiteral ||
+        (expression.kind == Expr::Kind::Call && expression.text == "map.new")) {
+        for (const auto& item : expression.arguments)
+            if (!isDefaultValue(*item)) return false;
+        return true;
+    }
+    return false;
+}
+
+void Parser::parseEnum(Program& program) {
+    EnumDef definition;
+    definition.pos = peek().pos;
+    definition.name = consume(TokenKind::Identifier, "Expected an enum name.").text;
+    skipNewlines();
+    consume(TokenKind::LeftBrace, "Expected { to start the enum body.");
+    skipNewlines();
+    ExprPtr next = makeInteger(0, definition.pos);
+    while (!check(TokenKind::RightBrace) && !check(TokenKind::End)) {
+        if (!takesName(peek().kind)) {
+            consume(TokenKind::Identifier, "Expected a member name inside the enum.");
+            recoverStatement();
+            skipNewlines();
+            match(TokenKind::Comma);
+            skipNewlines();
+            continue;
+        }
+        const Token member = tokens_[current_++];
+        const std::string full = definition.name + "." + member.text;
+        ExprPtr value = match(TokenKind::Equal) ? parseExpression() : cloneExpr(*next);
+        value->pos = member.pos;
+        if (std::find(definition.members.begin(), definition.members.end(), member.text) !=
+            definition.members.end()) {
+            diagnostics_.error(member.pos, "K127",
+                "'" + member.text + "' is repeated in enum '" + definition.name + "'.",
+                "Give every member of an enum its own name.");
+        } else {
+            definition.members.push_back(member.text);
+            program.constants.push_back(Constant{full, member.pos, std::move(value)});
+        }
+        next = makeBinary("+", makeName(full, member.pos), makeInteger(1, member.pos), member.pos);
+        skipNewlines();
+        match(TokenKind::Comma);
+        skipNewlines();
+    }
+    consume(TokenKind::RightBrace, "Expected } to close this enum.");
+    match(TokenKind::Semicolon);
+    if (definition.members.empty())
+        diagnostics_.error(definition.pos, "K127",
+            "Enum '" + definition.name + "' must have at least one member.",
+            "Write enum Color { Red, Green, Blue }.");
+    program.enums.push_back(std::move(definition));
+}
+
+StructDef Parser::parseStruct(std::vector<Function>& methods) {
     StructDef definition;
     definition.pos = peek().pos;
     definition.name = consume(TokenKind::Identifier, "Expected a struct name.").text;
@@ -218,8 +388,19 @@ StructDef Parser::parseStruct() {
     consume(TokenKind::LeftBrace, "Expected { to start the struct body.");
     skipNewlines();
     while (!check(TokenKind::RightBrace) && !check(TokenKind::End)) {
-        if (check(TokenKind::Identifier)) {
-            definition.fields.push_back(tokens_[current_++].text);
+        if (match(TokenKind::Func)) {
+            Function method = parseFunction();
+            method.owner = definition.name;
+            if (method.parameters.empty() || method.parameters.front() != "self") {
+                method.parameters.insert(method.parameters.begin(), "self");
+                method.defaults.insert(method.defaults.begin(), nullptr);
+            }
+            method.name = definition.name + "." + method.name;
+            methods.push_back(std::move(method));
+        } else if (check(TokenKind::Identifier)) {
+            const Token field = tokens_[current_++];
+            definition.fields.push_back(field.text);
+            definition.defaults.push_back(parseDefault(field, definition.defaults));
         } else {
             consume(TokenKind::Identifier, "Expected a field name inside the struct.");
             recoverStatement();
@@ -423,6 +604,9 @@ bool Parser::isConstantValue(const Expr& expression) const {
                 [](const StringPart& part) { return static_cast<bool>(part.expression); });
         case Expr::Kind::Name:
             return topLevelVariables_.count(expression.text) == 0;
+        case Expr::Kind::Member:
+            return expression.left && expression.left->kind == Expr::Kind::Name &&
+                topLevelVariables_.count(expression.left->text) == 0;
         case Expr::Kind::Unary:
             return expression.left && isConstantValue(*expression.left);
         case Expr::Kind::Binary:
@@ -500,7 +684,7 @@ StmtPtr Parser::parseForClause() {
     return parseSimpleStatement();
 }
 
-StmtPtr Parser::parseForIn(const Token& item) {
+StmtPtr Parser::parseForIn(const Token& item, const Token* position) {
     skipNewlines();
     auto collection = parseExpression();
     const bool together = matchTogether();
@@ -511,8 +695,18 @@ StmtPtr Parser::parseForIn(const Token& item) {
     const int id = nextSynthetic_++;
     const std::string arrName = "_kith_in_arr_" + std::to_string(id);
     const std::string idxName = "_kith_in_idx_" + std::to_string(id);
+    const std::string srcName = "_kith_in_src_" + std::to_string(id);
     const SourcePos pos = item.pos;
 
+    StmtPtr source;
+    if (position) {
+        if (position->text == item.text)
+            diagnostics_.error(item.pos, "K249",
+                "for needs two different names before in.",
+                "Write for i, item in list or for key, value in map.");
+        source = makeAssign(srcName, std::move(collection), pos);
+        collection = makeName(srcName, pos);
+    }
     auto capture = makeAssign(arrName, std::move(collection), pos);
 
     auto length = std::make_unique<Expr>();
@@ -524,14 +718,30 @@ StmtPtr Parser::parseForIn(const Token& item) {
     auto loop = makeCountedLoop(idxName, std::move(length), pos);
     loop->together = together;
 
-    auto take = makeAssign(item.text,
-        makeIndex(makeName(arrName, pos), makeName(idxName, pos), pos), pos);
-    loop->body.push_back(std::move(take));
+    if (position) {
+        const auto pairPart = [&](const char* name) {
+            auto part = std::make_unique<Expr>();
+            part->kind = Expr::Kind::Call;
+            part->pos = pos;
+            part->text = name;
+            part->arguments.push_back(makeName(srcName, pos));
+            part->arguments.push_back(makeName(arrName, pos));
+            part->arguments.push_back(makeName(idxName, pos));
+            return part;
+        };
+        loop->body.push_back(makeAssign(position->text, pairPart("_kith.pair_first"),
+                                        position->pos));
+        loop->body.push_back(makeAssign(item.text, pairPart("_kith.pair_second"), pos));
+    } else {
+        loop->body.push_back(makeAssign(item.text,
+            makeIndex(makeName(arrName, pos), makeName(idxName, pos), pos), pos));
+    }
     for (auto& statement : body) loop->body.push_back(std::move(statement));
 
     auto block = std::make_unique<Stmt>();
     block->kind = Stmt::Kind::Block;
     block->pos = pos;
+    if (source) block->body.push_back(std::move(source));
     block->body.push_back(std::move(capture));
     block->body.push_back(std::move(loop));
     return block;
@@ -547,7 +757,15 @@ StmtPtr Parser::parseFor() {
         peek(1).text == "in") {
         const Token item = tokens_[current_++];
         ++current_;
-        return parseForIn(item);
+        return parseForIn(item, nullptr);
+    }
+    if (check(TokenKind::Identifier) && peek(1).kind == TokenKind::Comma &&
+        peek(2).kind == TokenKind::Identifier && peek(3).kind == TokenKind::Identifier &&
+        peek(3).text == "in") {
+        const Token position = tokens_[current_];
+        const Token item = tokens_[current_ + 2];
+        current_ += 4;
+        return parseForIn(item, &position);
     }
 
     if (!check(TokenKind::Semicolon))
@@ -825,9 +1043,22 @@ ExprPtr Parser::parseUnary() {
 }
 
 void Parser::parseArguments(Expr& call) {
+    skipNewlines();
     if (!check(TokenKind::RightParen)) {
-        do { call.arguments.push_back(parseExpression()); }
-        while (match(TokenKind::Comma));
+        do {
+            skipNewlines();
+            if (takesName(peek().kind) && peek(1).kind == TokenKind::Equal) {
+                const Token label = tokens_[current_];
+                current_ += 2;
+                skipNewlines();
+                ExprPtr value = parseExpression();
+                value->label = label.text;
+                call.arguments.push_back(std::move(value));
+            } else {
+                call.arguments.push_back(parseExpression());
+            }
+            skipNewlines();
+        } while (match(TokenKind::Comma));
     }
     consume(TokenKind::RightParen, "Expected ) after call arguments.");
 }
@@ -850,7 +1081,6 @@ ExprPtr Parser::parsePrimary() {
         expression->floating = tokens_[current_ - 1].floating;
         return expression;
     }
-    if (match(TokenKind::String)) return parseString(tokens_[current_ - 1]);
     if (match(TokenKind::True) || match(TokenKind::False)) {
         const Token token = tokens_[current_ - 1];
         auto expression = std::make_unique<Expr>();
@@ -876,9 +1106,12 @@ ExprPtr Parser::parsePrimary() {
             parseArguments(*expression);
             const std::string method = expression->text.substr(
                 std::min(expression->text.size(), first.text.size()));
-            if (isMapMethod(method) && first.text != "string" && first.text != "file" &&
-                first.text != "env" && first.text != "map") {
+            if (isMapMethod(method) && !isModuleName(first.text)) {
                 expression->text = "map" + method;
+                expression->arguments.insert(expression->arguments.begin(),
+                                             makeName(first.text, first.pos));
+            } else if (!method.empty() && !isModuleName(first.text)) {
+                expression->text = method;
                 expression->arguments.insert(expression->arguments.begin(),
                                              makeName(first.text, first.pos));
             }
@@ -900,6 +1133,8 @@ ExprPtr Parser::parsePrimary() {
             } while (match(TokenKind::Comma));
         }
         consume(TokenKind::RightBracket, "Expected ] to close the array literal.");
+    } else if (match(TokenKind::String)) {
+        expression = parseString(tokens_[current_ - 1]);
     } else if (match(TokenKind::LeftBrace)) {
         expression = parseMap();
     } else if (match(TokenKind::LeftParen)) {
@@ -918,11 +1153,11 @@ ExprPtr Parser::parsePrimary() {
     while (true) {
         if (match(TokenKind::Dot)) {
             const Token member = consumeName("Expected a name after dot.");
-            if (isMapMethod("." + member.text) && match(TokenKind::LeftParen)) {
+            if (match(TokenKind::LeftParen)) {
                 auto call = std::make_unique<Expr>();
                 call->kind = Expr::Kind::Call;
                 call->pos = member.pos;
-                call->text = "map." + member.text;
+                call->text = (isMapMethod("." + member.text) ? "map." : ".") + member.text;
                 call->arguments.push_back(std::move(expression));
                 parseArguments(*call);
                 expression = std::move(call);
@@ -1015,12 +1250,38 @@ ExprPtr Parser::parseString(const Token& token) {
             break;
         }
         flushLiteral();
-        const std::string inner = raw.substr(cursor + 1, closing - cursor - 1);
+        std::string inner = raw.substr(cursor + 1, closing - cursor - 1);
         const int column = token.pos.column + static_cast<int>(cursor) + 2;
+        const SourcePos partPos{token.pos.file, token.pos.line, column};
+        const std::size_t colon = formatColon(inner);
+        std::string spec;
+        if (colon != std::string::npos) {
+            spec = inner.substr(colon + 1);
+            inner.resize(colon);
+        }
         Parser inlineParser(file_, inner, diagnostics_, token.pos.line, column);
         auto valueExpression = inlineParser.parseExpressionOnly();
-        expression->stringParts.push_back({"", std::move(valueExpression),
-            SourcePos{token.pos.file, token.pos.line, column}});
+        if (colon != std::string::npos) {
+            std::int64_t flags = 0;
+            std::int64_t digits = -1;
+            std::int64_t width = 0;
+            if (!readFormat(spec, flags, digits, width))
+                diagnostics_.error(partPos, "K273", "'" + spec + "' is not a format Kith knows.",
+                    "Write {value:.2} for two decimals, {value:8} for a width of 8, {value:<8} "
+                    "or {value:^8} to align, {value:08} to pad with zeros, {value:,} for "
+                    "1,000 groups, and x, X, b, o or % at the end for hex, binary, octal or "
+                    "percent.");
+            auto format = std::make_unique<Expr>();
+            format->kind = Expr::Kind::Call;
+            format->pos = partPos;
+            format->text = "_kith.format";
+            format->arguments.push_back(std::move(valueExpression));
+            format->arguments.push_back(makeInteger(flags, partPos));
+            format->arguments.push_back(makeInteger(digits, partPos));
+            format->arguments.push_back(makeInteger(width, partPos));
+            valueExpression = std::move(format);
+        }
+        expression->stringParts.push_back({"", std::move(valueExpression), partPos});
         cursor = closing + 1;
     }
     flushLiteral();

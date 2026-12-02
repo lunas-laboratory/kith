@@ -1,0 +1,128 @@
+enum Kind { Cat = 1, Dog, Bird = 10 }
+
+enum Level { Low, High }
+
+struct Vec {
+    x = 0.0
+    y = 0.0
+
+    func add(other) {
+        return Vec(self.x + other.x, self.y + other.y)
+    }
+
+    func scaled(by = 2.0) {
+        return Vec(x = self.x * by, y = self.y * by)
+    }
+
+    func length() {
+        return math.sqrt(self.x * self.x + self.y * self.y)
+    }
+
+    func normalize() {
+        size = self.length()
+        if size > 0.0 {
+            self.x /= size
+            self.y /= size
+        }
+    }
+}
+
+struct Pet {
+    name
+    kind = Kind.Cat
+    tricks = []
+
+    func learn(trick) {
+        self.tricks.push(trick)
+        return self.tricks.length
+    }
+
+    func get(index) {
+        return self.tricks[index]
+    }
+
+    func knows(trick) {
+        return self.tricks.has(trick)
+    }
+
+    func describe() {
+        return "{self.name} the {Kind.name(self.kind)} knows {self.tricks.length}"
+    }
+}
+
+struct Node {
+    value
+    children = []
+
+    func total() {
+        sum = self.value
+        for child in self.children {
+            sum += child.total()
+        }
+        return sum
+    }
+}
+
+func make_pet(name, kind = Kind.Dog) {
+    return Pet(name, kind)
+}
+
+func greet(name, greeting = "hello", times = 1) {
+    text = ""
+    repeat times {
+        text = "{text}{greeting} {name}!"
+    }
+    return text
+}
+
+func show(label, v) {
+    output.line("{label}: {v.x:.1} {v.y:.1} {v.length():.3}")
+}
+
+a = Vec(1.0, 2.0)
+b = Vec(y = 1.0)
+show("add", a.add(b))
+show("scaled", a.scaled())
+show("half", a.scaled(by = 0.5))
+show("static", Vec.scaled(a, 3.0))
+c = Vec(3.0, 4.0)
+c.normalize()
+show("unit", c)
+
+pets = [make_pet("Rex"), Pet("Tom"), make_pet("Tweety", kind = Kind.Bird)]
+pets[0].learn("sit")
+pets[0].learn("roll")
+pets[2].learn("sing")
+for i, pet in pets {
+    output.line("pet {i}: {pet.describe()}")
+}
+output.line("tricks: {pets[0].get(1)} {pets[0].knows("sit")} {pets[1].knows("sit")}")
+output.line("kinds: {Kind.Cat} {Kind.Dog} {Kind.Bird} {Level.High} [{Kind.name(5)}]")
+
+level = Level.High
+match level {
+    Level.Low { output.line("level: low") }
+    Level.High { output.line("level: high") }
+}
+
+tree = Node(1, [Node(2), Node(3, [Node(4)])])
+output.line("tree: {tree.total()}")
+output.line("greet: {greet("ada")} {greet("bob", times = 2, greeting = "hi")}")
+
+scores = {"ada": 3, "bob": 7}
+for name, score in scores {
+    output.line("score {name}: {score}")
+}
+cells = ""
+grid = [[1, 2], [3, 4]]
+for row, items in grid {
+    for col, item in items {
+        cells = "{cells}{row}{col}={item} "
+    }
+}
+output.line("cells: {cells}")
+
+text = "b,c,a"
+parts = text.split(",")
+parts.sort()
+output.line("text: {parts.join("+")} {"x-y".split("-").length} {"Kith".lower()} {"abc".length}")

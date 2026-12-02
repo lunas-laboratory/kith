@@ -414,13 +414,21 @@ ExprPtr mapValueBits(ExprPtr value, ValueType stored) {
 
 void addMapRuntime(Program& program, Diagnostics& diagnostics) {
     bool used = false;
-    for (const auto& function : program.functions)
-        visitAllExpressions(function.body, [&](const Expr& expression) {
-            const bool textKey = expression.kind == Expr::Kind::Index &&
-                expression.right->kind == Expr::Kind::String;
-            used = used || textKey || (expression.kind == Expr::Kind::Call &&
-                                       expression.text.rfind("map.", 0) == 0);
-        });
+    const auto look = [&](const Expr& expression) {
+        const bool textKey = expression.kind == Expr::Kind::Index &&
+            expression.right->kind == Expr::Kind::String;
+        used = used || textKey || (expression.kind == Expr::Kind::Call &&
+                                   expression.text.rfind("map.", 0) == 0);
+    };
+    const auto lookAll = [&](const std::vector<std::shared_ptr<Expr>>& defaults) {
+        for (const auto& value : defaults)
+            if (value) visitExpressions(*value, look);
+    };
+    for (const auto& function : program.functions) {
+        visitAllExpressions(function.body, look);
+        lookAll(function.defaults);
+    }
+    for (const auto& definition : program.structs) lookAll(definition.defaults);
     if (!used) return;
     Parser parser("<map>", kMapRuntime, diagnostics);
     Program runtime = parser.parse(false);

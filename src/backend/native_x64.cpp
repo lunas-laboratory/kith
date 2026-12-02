@@ -361,6 +361,12 @@ void Assembler::idiv(int size, int reg) {
     modrmRR(7, reg);
 }
 
+void Assembler::imulWide(int size, int reg) {
+    rexForRR(size, 0, reg, false);
+    byte(0xF7);
+    modrmRR(5, reg);
+}
+
 void Assembler::div(int size, int reg) {
     rexForRR(size, 0, reg, false);
     byte(0xF7);

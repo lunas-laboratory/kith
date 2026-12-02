@@ -51,8 +51,40 @@ for n in nums {
 output.line("sum: {add(total, 5)}")
 ```
 
-Loops are `while`, `repeat n`, `for i = 0 to n`, and `for x in array`;
-`match` picks between values and ranges. `&&` and `||` both short-circuit.
+Loops are `while`, `repeat n`, `for i = 0 to n`, `for x in array` and
+`for i, x in array`; `match` picks between values and ranges. `&&` and `||`
+both short-circuit.
+
+```kith
+enum Kind { Cat, Dog }
+
+struct Pet {
+    name
+    kind = Kind.Cat
+    tricks = []
+
+    func learn(trick) {
+        self.tricks.push(trick)
+    }
+}
+
+func describe(pet, loud = false) {
+    text = "{pet.name:<8}{Kind.name(pet.kind)}"
+    if loud {
+        return text.upper()
+    }
+    return text
+}
+
+rex = Pet("Rex", kind = Kind.Dog)
+rex.learn("sit")
+output.line(describe(rex, loud = true))
+```
+
+Structs have methods, fields and parameters can have default values, calls
+can name their arguments, and text, lists and maps have methods too
+(`name.upper()`, `nums.sort()`). `{value:.2}`, `{value:>8}`, `{value:,}` and
+`{value:x}` format numbers and text inside strings.
 
 ## Use every core with one word
 
@@ -74,12 +106,17 @@ workers than CPU cores automatically.
 ## What exists
 
 Integers, floats, strings, arrays, maps and structs that can hold each other,
-functions with up to 32 parameters, automatic memory freeing without a
-garbage collector, program-wide constants, bitwise operators and compound
-assignment, `match`, parallel `together` loops, file and console I/O
-(buffered like C stdio), string helpers, math, memory access, `#use` for splitting a program across files,
-an optional `process` module and a `draw` module, both for Windows and
-Linux.
+struct methods, enums, functions with up to 32 parameters, default values and
+named arguments, automatic memory freeing without a garbage collector,
+program-wide constants, bitwise operators and compound assignment, `match`,
+parallel `together` loops, file and console I/O (buffered like C stdio),
+string helpers and formatting, sorting and searching lists, math, memory
+access, `#use` for splitting a program across files, an optional `process`
+module and a `draw` module, both for Windows and Linux.
+
+List positions and integer division are checked: a wrong position or a
+division by zero stops the program with the file and line, instead of
+crashing or reading the wrong memory.
 
 ## Performance
 
