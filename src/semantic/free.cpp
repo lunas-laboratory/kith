@@ -75,6 +75,58 @@ func _kith_seen_drop(seen) {
     memory.free(seen)
     return 0
 }
+
+func _kith_list_holds(list, value) {
+    items = memory.read(list + 8)
+    count = memory.read(list)
+    for i = 0 to count {
+        if memory.read(items + i * 8) == value {
+            return 1
+        }
+    }
+    return 0
+}
+
+func _kith_list_repeats(list) {
+    count = memory.read(list)
+    if count < 2 {
+        return 0
+    }
+    items = memory.read(list + 8)
+    seen = _kith_seen_new()
+    result = 0
+    for i = 0 to count {
+        row = memory.read(items + i * 8)
+        if row != 0 && _kith_seen_add(seen, row) == 0 {
+            result = 1
+        }
+    }
+    _kith_seen_drop(seen)
+    return result
+}
+
+func _kith_list_shares(list, other) {
+    if other == 0 {
+        return 0
+    }
+    seen = _kith_seen_new()
+    items = memory.read(list + 8)
+    count = memory.read(list)
+    for i = 0 to count {
+        _kith_seen_add(seen, memory.read(items + i * 8))
+    }
+    result = 0
+    others = memory.read(other + 8)
+    total = memory.read(other)
+    for i = 0 to total {
+        row = memory.read(others + i * 8)
+        if row != 0 && _kith_seen_add(seen, row) == 0 {
+            result = 1
+        }
+    }
+    _kith_seen_drop(seen)
+    return result
+}
 )KITH";
 
 void checkFunction(const Function& function, Diagnostics& diagnostics) {
@@ -105,10 +157,14 @@ bool isFree(const Expr& expression) {
 
 void addFreeRuntime(Program& program, Diagnostics& diagnostics) {
     bool used = false;
-    for (const auto& function : program.functions)
+    for (const auto& function : program.functions) {
         visitAllExpressions(function.body, [&](const Expr& expression) {
             used = used || isFree(expression);
         });
+        visitStatements(function.body, [&](const Stmt& statement) {
+            used = used || statement.together;
+        });
+    }
     if (!used) return;
     Parser parser("<free>", kSeenRuntime, diagnostics);
     Program runtime = parser.parse(false);

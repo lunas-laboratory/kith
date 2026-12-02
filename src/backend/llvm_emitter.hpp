@@ -59,6 +59,8 @@ private:
     std::string mathRuntime() const;
     std::string processRuntime() const;
     std::string drawRuntime() const;
+    std::string windowsDrawRuntime() const;
+    std::string posixDrawRuntime() const;
     BuiltinInfo resolveProcess(const std::string& name) const;
     BuiltinInfo resolveDraw(const std::string& name, std::size_t arity) const;
     void branchTo(const std::string& label);

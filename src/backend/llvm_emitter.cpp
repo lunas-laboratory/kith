@@ -77,10 +77,6 @@ std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
             function.name == "main" ? ValueType::Integer : function.returnType.kind;
         functionNames_.insert(function.name);
     }
-    if (drawModuleActive_ && portableTarget()) {
-        error_ = "the draw module (#use draw) is only available on Windows targets.";
-        return {};
-    }
     if (mode != EmitMode::Runtime)
         for (const auto& function : program.functions) emitFunction(function);
     if (hasError()) return {};
@@ -385,6 +381,12 @@ entry:
             << "@kith_process_wide = internal global [64 x i64] zeroinitializer, align 8\n"
             ;
     if (drawModuleActive_)
+        out << "@kith_draw_bits = internal global ptr null, align 8\n"
+            << "@kith_draw_width = internal global i32 0, align 4\n"
+            << "@kith_draw_height = internal global i32 0, align 4\n"
+            << "@kith_draw_pitch = internal global i32 0, align 4\n"
+            << "@kith_draw_ready = internal global i32 0, align 4\n";
+    if (drawModuleActive_ && !portableTarget())
         out << "declare ptr @GetModuleHandleA(ptr)\n"
             << "declare i32 @GetSystemMetrics(i32)\n"
             << "declare i16 @RegisterClassExA(ptr)\n"
@@ -402,15 +404,25 @@ entry:
             << "declare ptr @CreateCompatibleDC(ptr)\n"
             << "declare ptr @CreateDIBSection(ptr, ptr, i32, ptr, ptr, i32)\n"
             << "declare ptr @SelectObject(ptr, ptr)\n"
+            << "declare i32 @DeleteObject(ptr)\n"
+            << "declare ptr @FindWindowA(ptr, ptr)\n"
+            << "declare ptr @FindWindowExA(ptr, ptr, ptr, ptr)\n"
+            << "declare i32 @IsWindow(ptr)\n"
+            << "declare i32 @IsWindowVisible(ptr)\n"
+            << "declare i32 @GetWindowThreadProcessId(ptr, ptr)\n"
+            << "declare i32 @GetClientRect(ptr, ptr)\n"
+            << "declare i32 @ClientToScreen(ptr, ptr)\n"
+            << "declare i32 @SetWindowPos(ptr, ptr, i32, i32, i32, i32, i32)\n"
+            << "declare i32 @GetProcessId(ptr)\n"
+            << "@kith_draw_host = internal global ptr null, align 8\n"
+            << "@kith_draw_origin_x = internal global i32 0, align 4\n"
+            << "@kith_draw_origin_y = internal global i32 0, align 4\n"
+            << "@kith_draw_rect = internal global [16 x i8] zeroinitializer, align 4\n"
+            << "@kith_draw_raw = internal global [16 x float] zeroinitializer, align 8\n"
             << "@kith_draw_hwnd = internal global ptr null, align 8\n"
             << "@kith_draw_hdc_screen = internal global ptr null, align 8\n"
             << "@kith_draw_hdc_mem = internal global ptr null, align 8\n"
             << "@kith_draw_hbmp = internal global ptr null, align 8\n"
-            << "@kith_draw_bits = internal global ptr null, align 8\n"
-            << "@kith_draw_width = internal global i32 0, align 4\n"
-            << "@kith_draw_height = internal global i32 0, align 4\n"
-            << "@kith_draw_pitch = internal global i32 0, align 4\n"
-            << "@kith_draw_ready = internal global i32 0, align 4\n"
             << "@kith_draw_class_name = private unnamed_addr constant [16 x i8] c\"KithDrawOverlay\\00\", align 1\n"
             << "@kith_draw_wndclass = internal global [80 x i8] zeroinitializer, align 8\n"
             << "@kith_draw_bmi = internal global [40 x i8] zeroinitializer, align 4\n"
@@ -509,7 +521,8 @@ entry:
         << "}\n\n";
     out << mathRuntime() << "\n";
     if (processModuleActive_) out << processRuntime() << "\n";
-    if (drawModuleActive_) out << drawRuntime() << "\n";
+    if (drawModuleActive_)
+        out << drawRuntime() << (portableTarget() ? posixDrawRuntime() : windowsDrawRuntime()) << "\n";
     out << (portableTarget() ? "define i32 @main(i32 %argc, ptr %argv) {\n"
                              : "define void @kith_start() {\n")
         << "entry:\n"
@@ -3393,119 +3406,6 @@ entry:
   ret i64 %packed
 }
 
-define internal i64 @kith_draw_wndproc(ptr %hwnd, i32 %msg, i64 %wp, i64 %lp) {
-entry:
-  %r = call i64 @DefWindowProcA(ptr %hwnd, i32 %msg, i64 %wp, i64 %lp)
-  ret i64 %r
-}
-
-define internal i64 @kith_draw_ensure() {
-entry:
-  %ready = load i32, ptr @kith_draw_ready, align 4
-  %ok = icmp ne i32 %ready, 0
-  br i1 %ok, label %done, label %init
-init:
-  %w0 = call i32 @GetSystemMetrics(i32 0)
-  %w_ok = icmp sgt i32 %w0, 0
-  %w = select i1 %w_ok, i32 %w0, i32 800
-  %h0 = call i32 @GetSystemMetrics(i32 1)
-  %h_ok = icmp sgt i32 %h0, 0
-  %h = select i1 %h_ok, i32 %h0, i32 600
-  store i32 %w, ptr @kith_draw_width, align 4
-  store i32 %h, ptr @kith_draw_height, align 4
-  %pitch = shl i32 %w, 2
-  store i32 %pitch, ptr @kith_draw_pitch, align 4
-  store i32 80, ptr @kith_draw_wndclass, align 4
-  store i32 3, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 4), align 4
-  store ptr @kith_draw_wndproc, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 8), align 8
-  %inst = call ptr @GetModuleHandleA(ptr null)
-  store ptr %inst, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 24), align 8
-  store ptr @kith_draw_class_name, ptr getelementptr inbounds ([80 x i8], ptr @kith_draw_wndclass, i64 0, i64 64), align 8
-  %atom = call i16 @RegisterClassExA(ptr @kith_draw_wndclass)
-  %atom_ok = icmp ne i16 %atom, 0
-  br i1 %atom_ok, label %create, label %class_check
-class_check:
-  %cls_err = call i32 @GetLastError()
-  %reuse = icmp eq i32 %cls_err, 1410
-  br i1 %reuse, label %create, label %fail
-create:
-  %hwnd = call ptr @CreateWindowExA(i32 524424, ptr @kith_draw_class_name, ptr @kith_draw_class_name, i32 -2147483648, i32 0, i32 0, i32 %w, i32 %h, ptr null, ptr null, ptr %inst, ptr null)
-  %missing = icmp eq ptr %hwnd, null
-  br i1 %missing, label %fail, label %window
-window:
-  store ptr %hwnd, ptr @kith_draw_hwnd, align 8
-  %shown = call i32 @ShowWindow(ptr %hwnd, i32 5)
-  %hdc = call ptr @GetDC(ptr null)
-  %nohdc = icmp eq ptr %hdc, null
-  br i1 %nohdc, label %fail, label %dc
-dc:
-  store ptr %hdc, ptr @kith_draw_hdc_screen, align 8
-  %mem = call ptr @CreateCompatibleDC(ptr %hdc)
-  %nomem = icmp eq ptr %mem, null
-  br i1 %nomem, label %fail, label %bmi
-bmi:
-  store ptr %mem, ptr @kith_draw_hdc_mem, align 8
-  store i32 40, ptr @kith_draw_bmi, align 4
-  store i32 %w, ptr getelementptr inbounds ([40 x i8], ptr @kith_draw_bmi, i64 0, i64 4), align 4
-  %negh = sub i32 0, %h
-  store i32 %negh, ptr getelementptr inbounds ([40 x i8], ptr @kith_draw_bmi, i64 0, i64 8), align 4
-  store i16 1, ptr getelementptr inbounds ([40 x i8], ptr @kith_draw_bmi, i64 0, i64 12), align 2
-  store i16 32, ptr getelementptr inbounds ([40 x i8], ptr @kith_draw_bmi, i64 0, i64 14), align 2
-  store i32 0, ptr getelementptr inbounds ([40 x i8], ptr @kith_draw_bmi, i64 0, i64 16), align 4
-  %bmp = call ptr @CreateDIBSection(ptr %mem, ptr @kith_draw_bmi, i32 0, ptr @kith_draw_bits, ptr null, i32 0)
-  %nobmp = icmp eq ptr %bmp, null
-  br i1 %nobmp, label %fail, label %ready.set
-ready.set:
-  store ptr %bmp, ptr @kith_draw_hbmp, align 8
-  %bits = load ptr, ptr @kith_draw_bits, align 8
-  %nobits = icmp eq ptr %bits, null
-  br i1 %nobits, label %fail, label %select
-select:
-  %sel = call ptr @SelectObject(ptr %mem, ptr %bmp)
-  store i32 1, ptr @kith_draw_ready, align 4
-  br label %done
-fail:
-  ret i64 0
-done:
-  ret i64 1
-}
-)LLVM" R"LLVM(
-
-define internal i64 @kith_draw_begin() {
-entry:
-  %ok = call i64 @kith_draw_ensure()
-  %fail = icmp eq i64 %ok, 0
-  br i1 %fail, label %out.fail, label %clear
-clear:
-  %bits = load ptr, ptr @kith_draw_bits, align 8
-  %w = load i32, ptr @kith_draw_width, align 4
-  %h = load i32, ptr @kith_draw_height, align 4
-  %count32 = mul i32 %w, %h
-  %count = zext i32 %count32 to i64
-  br label %loop
-loop:
-  %i = phi i64 [ 0, %clear ], [ %next, %store ]
-  %more = icmp ult i64 %i, %count
-  br i1 %more, label %store, label %pump
-store:
-  %ptr = getelementptr inbounds i32, ptr %bits, i64 %i
-  store i32 0, ptr %ptr, align 4
-  %next = add i64 %i, 1
-  br label %loop
-pump:
-  %has = call i32 @PeekMessageA(ptr @kith_draw_msg, ptr null, i32 0, i32 0, i32 1)
-  %any = icmp ne i32 %has, 0
-  br i1 %any, label %dispatch, label %out.ok
-dispatch:
-  %t = call i32 @TranslateMessage(ptr @kith_draw_msg)
-  %d = call i64 @DispatchMessageA(ptr @kith_draw_msg)
-  br label %pump
-out.ok:
-  ret i64 1
-out.fail:
-  ret i64 0
-}
-
 define internal void @kith_draw_pixel(i64 %x, i64 %y, i64 %color) {
 entry:
   %w = load i32, ptr @kith_draw_width, align 4
@@ -3658,31 +3558,6 @@ out:
   ret i64 1
 }
 
-define internal i64 @kith_draw_present() {
-entry:
-  %ready = load i32, ptr @kith_draw_ready, align 4
-  %ok = icmp ne i32 %ready, 0
-  br i1 %ok, label %blit, label %fail
-blit:
-  store i32 0, ptr @kith_draw_ppt, align 4
-  store i32 0, ptr getelementptr inbounds ([8 x i8], ptr @kith_draw_ppt, i64 0, i64 4), align 4
-  %w = load i32, ptr @kith_draw_width, align 4
-  %h = load i32, ptr @kith_draw_height, align 4
-  store i32 %w, ptr @kith_draw_size, align 4
-  store i32 %h, ptr getelementptr inbounds ([8 x i8], ptr @kith_draw_size, i64 0, i64 4), align 4
-  store i8 0, ptr @kith_draw_blend, align 1
-  store i8 0, ptr getelementptr inbounds ([8 x i8], ptr @kith_draw_blend, i64 0, i64 1), align 1
-  store i8 -1, ptr getelementptr inbounds ([8 x i8], ptr @kith_draw_blend, i64 0, i64 2), align 1
-  store i8 1, ptr getelementptr inbounds ([8 x i8], ptr @kith_draw_blend, i64 0, i64 3), align 1
-  %hwnd = load ptr, ptr @kith_draw_hwnd, align 8
-  %hdc = load ptr, ptr @kith_draw_hdc_screen, align 8
-  %mem = load ptr, ptr @kith_draw_hdc_mem, align 8
-  %r = call i32 @UpdateLayeredWindow(ptr %hwnd, ptr %hdc, ptr null, ptr @kith_draw_size, ptr %mem, ptr @kith_draw_ppt, i32 0, ptr @kith_draw_blend, i32 2)
-  ret i64 1
-fail:
-  ret i64 0
-}
-
 define internal i64 @kith_draw_width_get() {
 entry:
   %w = load i32, ptr @kith_draw_width, align 4
@@ -3697,16 +3572,6 @@ entry:
   ret i64 %ext
 }
 
-define internal i64 @kith_draw_target(ptr %title) {
-entry:
-  ret i64 0
-}
-
-define internal i64 @kith_draw_attach(i64 %handle) {
-entry:
-  ret i64 0
-}
-
 define internal i64 @kith_draw_box(i64 %x1, i64 %y1, i64 %x2, i64 %y2, i64 %color) {
 entry:
   %a = call i64 @kith_draw_line(i64 %x1, i64 %y1, i64 %x2, i64 %y1, i64 %color)
@@ -3719,16 +3584,6 @@ entry:
 @kith_proj_x_value = internal global double 0.000000e+00, align 8
 @kith_proj_y_value = internal global double 0.000000e+00, align 8
 
-define internal i64 @kith_draw_load_matrix(i64 %handle, i64 %addr) {
-entry:
-  ret i64 0
-}
-
-define internal i64 @kith_draw_project(double %x, double %y, double %z) {
-entry:
-  ret i64 0
-}
-
 define internal double @kith_proj_x() {
 entry:
   %v = load double, ptr @kith_proj_x_value, align 8
@@ -3740,8 +3595,78 @@ entry:
   %v = load double, ptr @kith_proj_y_value, align 8
   ret double %v
 }
+@kith_draw_matrix = internal global [16 x double] zeroinitializer, align 8
+
+define internal i64 @kith_draw_project(double %x, double %y, double %z) {
+entry:
+  %m0.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 0
+  %m0 = load double, ptr %m0.slot, align 8
+  %m1.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 1
+  %m1 = load double, ptr %m1.slot, align 8
+  %m3.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 3
+  %m3 = load double, ptr %m3.slot, align 8
+  %m4.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 4
+  %m4 = load double, ptr %m4.slot, align 8
+  %m5.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 5
+  %m5 = load double, ptr %m5.slot, align 8
+  %m7.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 7
+  %m7 = load double, ptr %m7.slot, align 8
+  %m8.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 8
+  %m8 = load double, ptr %m8.slot, align 8
+  %m9.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 9
+  %m9 = load double, ptr %m9.slot, align 8
+  %m11.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 11
+  %m11 = load double, ptr %m11.slot, align 8
+  %m12.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 12
+  %m12 = load double, ptr %m12.slot, align 8
+  %m13.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 13
+  %m13 = load double, ptr %m13.slot, align 8
+  %m15.slot = getelementptr inbounds [16 x double], ptr @kith_draw_matrix, i64 0, i64 15
+  %m15 = load double, ptr %m15.slot, align 8
+  %cx.a = fmul double %m0, %x
+  %cx.b = fmul double %m4, %y
+  %cx.c = fmul double %m8, %z
+  %cx.ab = fadd double %cx.a, %cx.b
+  %cx.abc = fadd double %cx.ab, %cx.c
+  %cx = fadd double %cx.abc, %m12
+  %cy.a = fmul double %m1, %x
+  %cy.b = fmul double %m5, %y
+  %cy.c = fmul double %m9, %z
+  %cy.ab = fadd double %cy.a, %cy.b
+  %cy.abc = fadd double %cy.ab, %cy.c
+  %cy = fadd double %cy.abc, %m13
+  %cw.a = fmul double %m3, %x
+  %cw.b = fmul double %m7, %y
+  %cw.c = fmul double %m11, %z
+  %cw.ab = fadd double %cw.a, %cw.b
+  %cw.abc = fadd double %cw.ab, %cw.c
+  %cw = fadd double %cw.abc, %m15
+  %visible = fcmp oge double %cw, 0x3FB999999999999A
+  br i1 %visible, label %seen, label %hidden
+seen:
+  %inverse = fdiv double 1.000000e+00, %cw
+  %nx = fmul double %cx, %inverse
+  %ny = fmul double %cy, %inverse
+  %w32 = load i32, ptr @kith_draw_width, align 4
+  %h32 = load i32, ptr @kith_draw_height, align 4
+  %wf = sitofp i32 %w32 to double
+  %hf = sitofp i32 %h32 to double
+  %half.w = fmul double %wf, 5.000000e-01
+  %half.h = fmul double %hf, 5.000000e-01
+  %right = fadd double 1.000000e+00, %nx
+  %down = fsub double 1.000000e+00, %ny
+  %px = fmul double %half.w, %right
+  %py = fmul double %half.h, %down
+  store double %px, ptr @kith_proj_x_value, align 8
+  store double %py, ptr @kith_proj_y_value, align 8
+  ret i64 1
+hidden:
+  ret i64 0
+}
+
 )LLVM";
 }
+
 
 std::string LlvmEmitter::runtimeFunctions() const {
     return R"LLVM(

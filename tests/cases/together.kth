@@ -241,3 +241,37 @@ for i = 0 to 300 together {
     seen_length += other_name.length
 }
 output.line("one list: {by_parity[1].length} {by_parity[0][2]} {seen_length}")
+
+board = array(64, [])
+for y = 0 to 64 {
+    board[y] = array(64, 0)
+}
+for y = 0 to 64 together {
+    for x = 0 to 64 {
+        board[y][x] = x * y % 7
+    }
+    board[y] = array.push(board[y], y)
+}
+smoothed = array(64, [])
+for y = 0 to 64 {
+    smoothed[y] = array(64, 0)
+}
+for y = 1 to 63 together {
+    for x = 1 to 63 {
+        smoothed[y][x] = board[y - 1][x] + board[y + 1][x] + board[y][x - 1] + board[y][x + 1]
+    }
+}
+same_row = array(8, 0)
+repeated = array(4, same_row)
+for y = 0 to 4 together {
+    repeated[y][y] += y + 1
+}
+board_sum = 0
+smooth_sum = 0
+for y = 0 to 64 {
+    for x = 0 to 64 {
+        board_sum += board[y][x]
+        smooth_sum += smoothed[y][x]
+    }
+}
+output.line("grid: {board_sum} {board[5].length} {board[5][64]} {smooth_sum} {repeated[0][3]}")

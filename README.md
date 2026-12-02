@@ -78,8 +78,8 @@ functions with up to 32 parameters, automatic memory freeing without a
 garbage collector, program-wide constants, bitwise operators and compound
 assignment, `match`, parallel `together` loops, file and console I/O
 (buffered like C stdio), string helpers, math, memory access, `#use` for splitting a program across files,
-an optional `process` module for Windows and Linux, and a `draw` module for
-Windows.
+an optional `process` module and a `draw` module, both for Windows and
+Linux.
 
 ## Performance
 

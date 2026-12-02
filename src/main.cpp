@@ -546,8 +546,8 @@ int main(int argc, char** argv) {
             stub.functions.push_back(std::move(entry));
 #if defined(_WIN32)
             stub.modules["process"] = true;
-            stub.modules["draw"] = true;
 #endif
+            stub.modules["draw"] = true;
             kith::LlvmEmitter emitter;
             const std::string runtimeText = emitter.emit(stub, kith::EmitMode::Runtime);
             std::ofstream runtimeFile(fs::u8path(argv[i + 1]), std::ios::binary);

@@ -377,8 +377,16 @@ private:
             else if (overlap.kind == Overlap::Kind::Holds)
                 check = callWith("_kith_map_holds", ValueType::Integer, pos, std::move(first),
                                  address(function, overlap.second, pos));
-            else
+            else if (overlap.kind == Overlap::Kind::Repeats)
                 check = callWith("_kith_map_repeats", ValueType::Integer, pos, std::move(first));
+            else if (overlap.kind == Overlap::Kind::RowHolds)
+                check = callWith("_kith_list_holds", ValueType::Integer, pos, std::move(first),
+                                 address(function, overlap.second, pos));
+            else if (overlap.kind == Overlap::Kind::RowShares)
+                check = callWith("_kith_list_shares", ValueType::Integer, pos, std::move(first),
+                                 address(function, overlap.second, pos));
+            else
+                check = callWith("_kith_list_repeats", ValueType::Integer, pos, std::move(first));
             result = result ? binary("||", std::move(result), std::move(check),
                                      ValueType::Integer)
                             : std::move(check);

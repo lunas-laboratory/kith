@@ -15,11 +15,6 @@ def main():
         name = source.stem
         folder = kith.workspace()
         program, built = kith.build(source, folder / name)
-        if name == "draw" and not kith.WINDOWS:
-            checks.check("draw is rejected outside Windows", built.returncode != 0 and
-                         "only available on Windows" in kith.text(built.stderr))
-            kith.remove(folder)
-            continue
         if built.returncode != 0:
             checks.check(name, False, kith.text(built.stdout + built.stderr))
             kith.remove(folder)

@@ -43,6 +43,7 @@ sources=(
     src/backend/llvm_emitter.cpp
     src/backend/llvm_workers.cpp
     src/backend/llvm_commands.cpp
+    src/backend/llvm_draw.cpp
     src/backend/native.cpp
     src/backend/native_parse.cpp
     src/backend/native_optimize.cpp

@@ -44,7 +44,7 @@ struct MapUpdate {
 };
 
 struct Overlap {
-    enum class Kind { Same, Holds, Repeats };
+    enum class Kind { Same, Holds, Repeats, RowHolds, RowRepeats, RowShares };
     Kind kind = Kind::Same;
     std::string first;
     std::string second;
@@ -114,6 +114,8 @@ private:
     void checkCalleeReads(const std::string& name);
     void findOverlaps();
     void checkOverlap(const std::string& name, const Type& type, Overlap::Kind kind);
+    void checkRows(const std::string& list);
+    std::string ownRow(const ContentChange& change) const;
     void findCaptured();
 
     bool matchGuard(Stmt& statement, GuardedUpdate& update) const;
@@ -164,6 +166,7 @@ private:
     NameSet private_;
     NameSet reported_;
     NameSet slotLists_;
+    NameSet rowLists_;
     NameSet collectedMaps_;
     std::deque<MapSite> mapSites_;
     bool skipsRounds_ = false;

@@ -6,7 +6,6 @@
   wraps and shift counts are masked; see the language reference).
 - Improve error recovery and keep every diagnostic tied to a real source position.
 - Add bounds-checked array access alongside the existing unchecked `a[i]`.
-- Bring the `draw` module to Linux (it is Windows-only today).
 
 ## Language
 
