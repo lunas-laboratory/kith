@@ -4,15 +4,16 @@
 
 1. **Load sources** — read the entry `.kth` file and every `#use "file.kth"` it transitively requests, resolve paths relative to the importer, detect cycles, and merge into one `Program`.
 2. **Lex** — produce tokens with file, line and column information per loaded source.
-3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop.
-4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, from any file) and substitute the literal at each use (`semantic/constants.cpp`).
-5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program. A `Type` (`frontend/type.hpp`) describes a whole value: its kind, the struct name, and shared cells for map keys and for list items or map values. Values that may be the same list or map share their cells, so a type learned through one name or nested path holds for all of them (`semantic/type_rules.cpp`). Joining cells never builds a type that contains itself; only structs, which are referred to by name, can be recursive. Inference runs to a fixed point three times: from stored and passed values, then from how still-unknown values are used, then with whole numbers for the rest.
+3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop. A function inside a struct becomes an ordinary function named `Struct.method` with `self` as its first parameter, `value.method(...)` becomes a call that the analyzer resolves later, an enum becomes one program constant per member, and `{value:spec}` in a string becomes an internal `_kith.format` call.
+4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, and enum members, from any file) and substitute the literal at each use (`semantic/constants.cpp`). Default values of parameters and fields are checked to be constant here, and `Enum.name(value)` gets its function.
+5. **Analyze** — collect function signatures and stack slots, infer expression/parameter/return types, validate built-in signatures, reject unknown names and check definite assignment across the merged program. A `Type` (`frontend/type.hpp`) describes a whole value: its kind, the struct name, and shared cells for map keys and for list items or map values. Values that may be the same list or map share their cells, so a type learned through one name or nested path holds for all of them (`semantic/type_rules.cpp`). Joining cells never builds a type that contains itself; only structs, which are referred to by name, can be recursive. Inference runs to a fixed point three times: from stored and passed values, then from how still-unknown values are used, then with whole numbers for the rest. During inference, `semantic/analyzer_calls.cpp` turns a method call into a call of `Struct.method`, `array.f` or `string.f` once the receiver's type is known, puts named and default arguments in place, finishes `for a, b in` loops for lists or maps, and replaces a `_kith.format` call with a call into the format runtime.
 6. **Lower together loops** — `semantic/effects.cpp` summarizes every function (globals read and written, containers changed, values stored in containers, what its result and its contents may refer to, blocking built-ins) to a fixed point over the call graph. `semantic/together_plan.cpp` uses that to prove a loop safe or report why not, with `semantic/together_maps.cpp` recognizing the map updates that can be combined, and `semantic/together_lower.cpp` moves the loop body into a task function. The parser only sets a flag on an ordinary `for`, so every earlier check treats it as a normal loop.
 7. **Free memory automatically** — `semantic/release_temporaries.cpp` gives every new text, list, map or struct that is used without a variable a hidden one. `semantic/release_plan.cpp` then finds which variables own their values, using liveness (`semantic/liveness.cpp`) and the same effect summaries, extended to text. A variable stops owning a value that may be stored elsewhere, unless that is its last use; then ownership moves to the new place. `semantic/release.cpp` inserts the frees where a variable is replaced and where a function returns, but only when no variable that is still needed can reach the value. If the analysis is unsure, the value is not freed. There is no reference counting and no garbage collector.
-8. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail` for this step. A map keeps its own copy of each text key, except fixed text from the program itself.
-9. **Optimize** — apply local constant folding before code generation.
-10. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
-11. **Native code** — the default backend is Kith's own: it turns the emitted user code into machine code and writes the executable itself, with no assembler, compiler or linker involved (see *Native backend*). `--backend llvm` hands the whole program to clang instead, and `--backend masm` uses Microsoft's x64 assembler and linker. Without a runtime object, Linux falls back to LLVM and Windows to MASM.
+8. **Lower library calls** — `semantic/library.cpp` holds the list and format runtimes, written in Kith and added before analysis when a program may use them. After freeing is planned, `array.sort`, `array.find`, `array.insert` and the other list helpers become calls to it, and the parts of both runtimes that nothing calls are dropped.
+9. **Lower maps** — `semantic/maps.cpp` holds the map runtime, written in Kith and added before analysis to programs that use maps. After the together checks, map operations become calls to it and the map type becomes a plain pointer. Backends only add `_kith.bits`, `_kith.value` and `_kith.fail` for this step. A map keeps its own copy of each text key, except fixed text from the program itself.
+10. **Optimize** — apply local constant folding before code generation.
+11. **Emit** — produce x64 MASM instructions and small native helpers, or LLVM IR.
+12. **Native code** — the default backend is Kith's own: it turns the emitted user code into machine code and writes the executable itself, with no assembler, compiler or linker involved (see *Native backend*). `--backend llvm` hands the whole program to clang instead, and `--backend masm` uses Microsoft's x64 assembler and linker. Without a runtime object, Linux falls back to LLVM and Windows to MASM.
 
 The entry shim calls the compiled Kith main and exits with its result. Kith
 source is never interpreted at runtime.
@@ -28,22 +29,26 @@ then needs no outside tool at all:
 1. `backend/native_parse.cpp` reads the IR that the emitter writes for the
    program's own functions (`EmitMode::Program`). Local variables whose
    address never escapes become registers.
-2. `backend/native_optimize.cpp` folds constants and copies, removes dead and
+2. `backend/native_inline.cpp` copies small functions (up to 20 instructions
+   after cleanup, such as methods, getters and the helpers of the map
+   runtime) into their callers, callees first. Recursive functions and
+   functions with stack slots are left as calls.
+3. `backend/native_optimize.cpp` folds constants and copies, removes dead and
    repeated work, writes results straight into variables, merges blocks,
    threads `&&`/`||` branches, turns small `if`/`else` blocks into
    conditional moves, uses known low bits (an even number divided by 2 is a
    shift), and turns `return f(a) + f(b)` recursion into a loop with an
    accumulator.
-3. `backend/native_loops.cpp` finds loops with dominators, moves
+4. `backend/native_loops.cpp` finds loops with dominators, moves
    loop-invariant work and list-header loads before them, keeps struct fields
    in registers inside loops without calls, keeps decimal constants in
    registers, and checks the loop condition at the bottom.
-4. `backend/native_codegen.cpp` lays out blocks (error paths last), computes
+5. `backend/native_codegen.cpp` lays out blocks (error paths last), computes
    liveness and allocates registers with linear scan: values that live across
    calls go into callee-saved registers, call arguments are placed directly
    into their argument registers, and compares fuse with branches, `test` and
-   `cmov`. 64-bit division takes a 32-bit path when both numbers fit.
-5. `backend/native_x64.cpp` encodes the instructions. `backend/native_elf.cpp`
+   `cmov`. 64-bit division takes a 32-bit path when both numbers fit, and division by a constant becomes a multiplication by a fixed reciprocal and a shift.
+6. `backend/native_x64.cpp` encodes the instructions. `backend/native_elf.cpp`
    (Linux) and `backend/native_pe.cpp` (Windows) link them with the runtime
    object: they keep only the runtime functions the program reaches, lay out
    the sections, apply the relocations and write the executable. Linux

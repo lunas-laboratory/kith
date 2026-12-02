@@ -36,6 +36,8 @@ fs::path resolveImport(const fs::path& importerFile, const std::string& written)
 void mergeProgram(Program& into, Program& from) {
     for (auto& definition : from.structs)
         into.structs.push_back(std::move(definition));
+    for (auto& definition : from.enums)
+        into.enums.push_back(std::move(definition));
     for (auto& function : from.functions)
         into.functions.push_back(std::move(function));
     for (auto& constant : from.constants)

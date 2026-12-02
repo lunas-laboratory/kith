@@ -26,6 +26,32 @@ registers, the rest go on the stack) and uses braces for its body. Use
 a non-main function is still returned implicitly. A semicolon may follow a
 function's closing brace.
 
+### Default values and named arguments
+
+~~~kith
+func greet(name, greeting = "Hello", times = 1) {
+    repeat times {
+        output.line("{greeting}, {name}!")
+    }
+}
+
+greet("Ada")
+greet("Bob", times = 2)
+greet(greeting = "Hi", name = "Cleo")
+~~~
+
+A parameter can have a default value after `=`. A call may leave it out, and
+may name any argument with `name = value`. Values given by name come after the
+ones given in order, and each parameter gets one value (K129). A call can be
+spread over several lines.
+
+Default values are fixed when the program is built: numbers, text,
+`true`/`false`, constants, enum members, `[]`, `{}`, and operators on those.
+A parameter cannot default to another parameter (K131), and every parameter
+after one with a default needs a default too (K131). A default `[]` or `{}`
+is a new list or map in every call, so calls never share it. Built-in
+functions take their values in order only.
+
 ## Top-level statements
 
 Statements may stand outside a function. A program written this way gets an
@@ -211,6 +237,9 @@ Everyday loops stay small:
 - `for i = start to end { ... }` — `i` runs from `start` up to (but not
   including) `end`, stepping by `1`
 - `for item in nums { ... }` — walk each element of an array
+- `for i, item in nums { ... }` — the same, with `i` counting from 0
+- `for key, value in ages { ... }` — walk a map's keys and values in the
+  order the keys were added
 - C-style `for init; condition; step { ... }` when you need a custom step
   (each clause optional; `for ;; { break }` is legal)
 
@@ -468,8 +497,18 @@ bitwise operators bind tighter than comparisons, so `flags & 1 == 0` means
 
 Arithmetic uses signed 64-bit integers or IEEE-754 double-precision floating
 point. Integer arithmetic wraps on overflow (two's complement). Integer
-division or remainder by zero is undefined behavior, as in C. There is no
-floating-point remainder.
+division rounds toward zero and `%` keeps the sign of the left side, as in C.
+Dividing a whole number by zero stops the program with the file and line:
+
+~~~text
+game.kth:7: error: division by zero
+~~~
+
+The smallest integer divided by `-1` wraps to itself instead of crashing, and
+`x % -1` is `0`. Division by a constant other than `0` and `-1` needs no check,
+and the check for a variable costs one compare that the processor predicts.
+Dividing a decimal by zero follows IEEE-754 and gives `inf`, `-inf` or `nan`,
+which print as those words. There is no floating-point remainder.
 
 Bitwise operators take integers or addresses and produce integers; floats
 are rejected (K251). `>>` keeps the sign, `>>>` shifts in zeros. A shift
@@ -556,6 +595,57 @@ removes and returns the last item; popping an empty array yields `0` (`""`
 for text). Check `.length` before popping from a list of lists, maps or
 structs. `array.concat(a, b)` adds every item of `b` to `a` and returns `a`.
 
+### Sorting, searching and changing lists
+
+~~~kith
+scores = [42, 7, 19]
+scores.sort()                  // [7, 19, 42]
+scores.reverse()               // [42, 19, 7]
+at = scores.find(19)           // 1, or -1 when it is missing
+if scores.has(7) {
+    scores.insert(0, 100)      // [100, 42, 19, 7]
+}
+first = scores.pop(0)          // 100; scores is [42, 19, 7] again
+~~~
+
+| Call | Result |
+|------|--------|
+| `array.sort(a)` | sorts numbers from small to large and text by its bytes; returns `a` |
+| `array.reverse(a)` | turns the order around; returns `a` |
+| `array.find(a, value)` | position of the first item equal to `value`, or `-1` |
+| `array.has(a, value)` | `1` when an item equals `value`, else `0` |
+| `array.insert(a, position, value)` | moves items from `position` on one place back and puts `value` there; `position` may be `a.length`; returns `a` |
+| `array.pop(a, position)` | removes and returns the item at `position` |
+
+`sort`, `find` and `has` work on lists of numbers or text (K235); text is
+compared by content, decimals by value. Sorting is not stable, which only
+matters for equal items, and those are the same for numbers and text. Long
+lists of whole numbers or decimals are sorted with a radix sort, which takes
+time in proportion to the length instead of comparing items again and again. A wrong position for `insert` or
+`pop(a, position)` stops the program with the file and line, like `a[i]`.
+Removed items are not freed automatically yet; see
+[Automatic freeing](#automatic-freeing).
+
+### Methods on lists, text and maps
+
+Every list function can be called on the list itself, and every `string.`
+function on the text itself:
+
+~~~kith
+words = "pear,fig,apple".split(",")
+words.sort()
+output.line(words.join(" + "))     // apple + fig + pear
+output.line("  Kith ".trim().upper())
+nums = [1, 2, 3]
+nums.push(4)
+last = nums.pop()
+~~~
+
+`list.f(x)` means `array.f(list, x)` for `push`, `pop`, `concat`, `slice`,
+`sort`, `reverse`, `find`, `has` and `insert`, and `list.join(sep)` means
+`string.join(list, sep)`. `text.f(x)` means `string.f(text, x)`. A name that
+does not exist for that kind of value is an error (K272).
+
 Assigning an array, storing it or passing it to a function never copies it.
 Every name refers to the same array and sees each change, including added
 items. `array.slice(a, 0, a.length)` makes a copy; lists, maps and structs
@@ -596,8 +686,9 @@ for word in ["tea", "cake", "tea"] {
 
 Looping goes through the keys as they were when the loop started. These
 calls also work on a map inside other data, such as
-`stock["fruit"].has("pear")`. Variables named `string`, `file`, `env` or
-`map` cannot use them, because those names belong to built-ins.
+`stock["fruit"].has("pear")`. A variable named like a built-in module, such
+as `string`, `file`, `math`, `time` or `map`, cannot call methods, because
+`name.f(...)` then means the built-in.
 
 Assigning a map, storing it or passing it to a function shares the same map.
 A `together` loop can read a shared map, or change it in the forms listed
@@ -620,19 +711,101 @@ output.line("x: {p.x}")
 p.x = p.x + 1
 ~~~
 
-Construct with the struct name as a call. Arguments are positional and must
-match the field list in declaration order. Field reads use `.name`; field
-writes use `name.field = value`.
+Construct with the struct name as a call. Arguments go to the fields in
+declaration order, or by name: `Point(y = 2, x = 1)`. A field can have a
+default value, written like a parameter default, and a construction may then
+leave it out:
+
+~~~kith
+struct Config {
+    host
+    port = 8080
+    tags = []
+}
+
+local = Config("localhost")
+other = Config("example.org", tags = ["live"])
+~~~
+
+Field reads use `.name`; field writes use `name.field = value`.
 
 Structs are heap values stored as a single pointer in a local slot. Each field
 occupies eight bytes and can hold a number, text, list, map or struct. Each
 field holds one kind of value in the whole program (K217). Assigning a
-struct, storing it or passing it to a function shares the same struct.
-Methods are not part of this build yet. Using a whole struct value in
-arithmetic is an error — read or write the fields instead.
+struct, storing it or passing it to a function shares the same struct. Using
+a whole struct value in arithmetic is an error — read or write the fields
+instead.
 
 Empty structs, duplicate field names, and colliding function/struct names are
 rejected with diagnostics.
+
+### Methods
+
+A function written inside a struct is a method. It gets the struct it is
+called on as `self`:
+
+~~~kith
+struct Vec {
+    x = 0.0
+    y = 0.0
+
+    func length() {
+        return math.sqrt(self.x * self.x + self.y * self.y)
+    }
+
+    func add(other) {
+        return Vec(self.x + other.x, self.y + other.y)
+    }
+
+    func scale(by = 2.0) {
+        self.x *= by
+        self.y *= by
+    }
+}
+
+v = Vec(3.0, 4.0)
+output.line(v.length())        // 5.000000000
+v.scale()
+w = v.add(Vec(y = 1.0))
+~~~
+
+`v.length()` calls `Vec.length` with `v` as `self`; `Vec.length(v)` is the
+same call. A method can change the fields of `self`, call other methods, take
+default values and named arguments, and be called on any expression that
+gives a struct, such as `pets[0].learn("sit")` or `tree.left.total()`.
+Writing `self` as the first parameter yourself is allowed too. A method and a
+field of the same struct cannot share a name (K128), and calling a method the
+struct does not have is an error (K272).
+
+Methods are ordinary functions underneath, so they cost nothing extra and can
+be called from `together` loops like any other function.
+
+## Enums
+
+An enum gives names to a set of whole numbers:
+
+~~~kith
+enum Color { Red, Green, Blue }
+enum Key { Space = 32, Enter = 13, Escape = 27 }
+
+paint = Color.Green
+match paint {
+    Color.Red { output.line("red") }
+    Color.Green { output.line("green") }
+    else { output.line("something else") }
+}
+output.line(Color.name(paint))   // Green
+~~~
+
+Members count up from `0`, or from the last value given with `=`, which may
+be any constant expression. `Color.Green` is a program constant: it is
+replaced by its number when the program is built, so it costs nothing and
+works in `match`, in `fixed` constants and as a default value. A member is a
+plain integer, so it can be stored in lists, maps and fields, compared and
+printed. `Color.name(value)` gives the member's name as text, or `""` when no
+member has that value. Enums may be declared in any file loaded with `#use`.
+An empty enum, a repeated member, an unknown member and an enum name that is
+already taken are errors (K127).
 
 ## Nested data
 
@@ -714,6 +887,45 @@ output.line("json: \{\"n\": {n}\}")  // json: {"n": 5}
 An interpolation may contain any expression, including calls that take
 strings: `"{string.upper("hi")}"` is `HI`.
 
+### Formatting values
+
+A colon after the value chooses how it is written:
+
+~~~kith
+price = 3.14159
+count = 1234567
+address = 0x7FF6A000
+output.line("{price:.2}")       // 3.14
+output.line("{count:,}")        // 1,234,567
+output.line("{address:#x}")     // 0x7ff6a000
+output.line("{7:03}")           // 007
+output.line("{0.256:.1%}")      // 25.6%
+output.line("[{"tea":<6}]")     // [tea   ]
+~~~
+
+The parts are written in this order, and each one is optional:
+
+| Part | Meaning |
+|------|---------|
+| `<` `>` `^` | align left, right or in the middle of the width; numbers go right and text goes left when no alignment is given |
+| `#` | add `0x`, `0X`, `0b` or `0o` before hex, binary and octal digits |
+| `0` | fill the width with zeros after the sign instead of spaces |
+| width | the smallest number of characters, such as `8` |
+| `,` | put a comma between every three digits of a whole part |
+| `.N` | `N` decimals for numbers (`0` to `18`); for text, cut it after `N` characters |
+| `x` `X` `b` `o` | whole numbers in lowercase hex, uppercase hex, binary or octal; negative numbers show their 64-bit pattern, like C |
+| `d` | whole number digits |
+| `f` | decimals; 6 of them unless `.N` says otherwise |
+| `%` | multiply by 100 and add `%`; 6 decimals unless `.N` says otherwise |
+
+A whole number with `.N`, `f` or `%` is shown as a decimal. A decimal without
+`.N` shows 9 decimals, the same as when it is printed without a format.
+Rounding goes to the nearest digit, and halves round away from zero. Widths
+count characters, so `ä` counts once. A decimal cannot use `x`, `X`, `b`, `o`
+or `d`, text can only use alignment, width and `.N`, and lists, maps and
+structs cannot be formatted (K273). Writing a format Kith does not know is an
+error too (K273).
+
 The current compiler writes strings as UTF-8 bytes.
 
 Strings support `.length` (byte count, same as `string.length`) and these helpers:
@@ -758,6 +970,10 @@ again = string.join(words, " ")
 
 Lengths and offsets are bytes of the UTF-8 representation. Negative start or
 non-positive length yields `""`.
+
+Each of these can also be called on the text itself, including on a text in
+quotes: `name.upper()`, `line.split(",")`, `"a-b".split("-")` and
+`"abc".length` mean the same as the `string.` forms.
 
 ## Math
 

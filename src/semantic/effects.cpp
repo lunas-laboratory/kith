@@ -1,5 +1,6 @@
 #include "effects.hpp"
 #include "free.hpp"
+#include "library.hpp"
 #include "../core/builtins.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "type_rules.hpp"
@@ -12,12 +13,13 @@ bool isArrayAccess(const Expr& call, const char* name) {
 }
 
 bool isArrayGrowth(const Expr& call) {
-    return call.text == "array.push" || call.text == "array.concat";
+    return call.text == "array.push" || call.text == "array.concat" ||
+        call.text == "array.insert";
 }
 
 bool changesFirstArgument(const Expr& call) {
     return !call.arguments.empty() &&
-        (isArrayGrowth(call) || call.text == "array.pop" || call.text == "map.remove" ||
+        (returnsFirstList(call) || call.text == "array.pop" || call.text == "map.remove" ||
          isArrayAccess(call, "write"));
 }
 
@@ -160,7 +162,9 @@ bool EffectTable::tracks(const Type& type) const {
 
 bool EffectTable::onlyReads(const Expr& call) const {
     static const NameSet reading = {"array", "array.slice", "array.pop", "array.push",
-                                    "array.concat", "compiler.black_box", "memory.read_string",
+                                    "array.concat", "array.insert", "array.sort",
+                                    "array.reverse", "array.find", "array.has",
+                                    "compiler.black_box", "memory.read_string", "_kith.view",
                                     "sleep", "_kith.keep", "_kith.together",
                                     "_kith.free", "_kith.address"};
     if (reading.count(call.text) || isArrayAccess(call, "read") || isArrayAccess(call, "write") ||
@@ -214,7 +218,7 @@ Reach EffectTable::reachOfCall(const RootScope& scope, const Expr& call) const {
     const auto argument = [&](std::size_t index) {
         return index < call.arguments.size() ? reachOf(scope, *call.arguments[index]) : Reach();
     };
-    if (isArrayGrowth(call) || call.text == "compiler.black_box") return argument(0);
+    if (returnsFirstList(call) || call.text == "compiler.black_box") return argument(0);
     if (call.text == "array.pop" || isArrayAccess(call, "read"))
         return partOf(scope, argument(0));
     if (isArrayAccess(call, "write")) return argument(2);
@@ -256,6 +260,8 @@ Roots EffectTable::storedByCall(const RootScope& scope, const Expr& call) const 
     Roots result;
     if (call.text == "array.push" && arguments.size() == 2)
         return reachOf(scope, *arguments[1]).all();
+    if (call.text == "array.insert" && arguments.size() == 3)
+        return reachOf(scope, *arguments[2]).all();
     if (call.text == "array.concat" && arguments.size() == 2)
         return reachOf(scope, *arguments[1]).inside;
     if (isArrayAccess(call, "write") && arguments.size() == 3)

@@ -4,6 +4,7 @@
 #include "semantic/analyzer.hpp"
 #include "semantic/constants.hpp"
 #include "semantic/free.hpp"
+#include "semantic/library.hpp"
 #include "semantic/linux_memory.hpp"
 #include "semantic/maps.hpp"
 #include "semantic/release.hpp"
@@ -700,6 +701,7 @@ int main(int argc, char** argv) {
     kith::addLinuxMemory(program, diagnostics);
     kith::addMapRuntime(program, diagnostics);
     kith::addFreeRuntime(program, diagnostics);
+    kith::addLibraryRuntime(program, diagnostics);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
     kith::checkFreedUses(program, diagnostics);
@@ -721,6 +723,7 @@ int main(int argc, char** argv) {
     }
 
     kith::addReleases(program);
+    kith::lowerLibraryCalls(program);
     kith::lowerLinuxMemory(program);
     kith::lowerMaps(program);
     kith::Optimizer optimizer;

@@ -895,3 +895,135 @@ for i = 0 to 3 {
     output.line(items.length)
     free items
 }
+
+=== K127
+enum Empty { }
+output.line("x")
+
+=== K127
+enum Color { Red, Red }
+output.line("x")
+
+=== K127
+enum Color { Red }
+output.line("{Color.Purple}")
+
+=== K127
+enum Color { Red }
+output.line("{Color.count()}")
+
+=== K127
+struct Color {
+    r
+}
+enum Color { Red }
+output.line("x")
+
+=== K128
+struct P {
+    x
+    func x() {
+        return 1
+    }
+}
+output.line("{P(1).x}")
+
+=== K129
+func f(a, b = 1) {
+    return a + b
+}
+output.line("{f(1, c = 2)}")
+
+=== K129
+func f(a, b = 1) {
+    return a + b
+}
+output.line("{f(1, a = 2)}")
+
+=== K129
+func f(a, b = 1) {
+    return a + b
+}
+output.line("{f(b = 1, 2)}")
+
+=== K129
+func f(a, b) {
+    return a + b
+}
+output.line("{f(b = 1)}")
+
+=== K129
+output.line(text = "x")
+
+=== K131
+func f(a = 1, b) {
+    return a + b
+}
+output.line("{f(1, 2)}")
+
+=== K131
+func f(a, b = a) {
+    return a + b
+}
+output.line("{f(1)}")
+
+=== K272
+struct P {
+    x
+}
+p = P(1)
+output.line("{p.size()}")
+
+=== K272
+nums = [1]
+nums.shuffle()
+
+=== K272
+name = "a"
+output.line(name.reverse())
+
+=== K273
+x = 5
+output.line("{x:q}")
+
+=== K273
+x = 5.5
+output.line("{x:x}")
+
+=== K273
+x = "a"
+output.line("{x:.2f}")
+
+=== K273
+x = [1]
+output.line("{x:5}")
+
+=== K249
+for a, a in [1] {
+    output.line("{a}")
+}
+
+=== K235
+struct P {
+    x
+}
+ps = [P(1)]
+ps.sort()
+
+=== K235
+nums = [1]
+x = nums.pop("a")
+
+=== K217
+nums = [1]
+nums.insert(0, "a")
+
+=== K210
+struct P {
+    x
+    func m(a) {
+        return a
+    }
+}
+p = P(1)
+output.line("{p.m()}")

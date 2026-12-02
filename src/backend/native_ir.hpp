@@ -154,4 +154,5 @@ struct Module {
 
 bool parseModule(const std::string& text, Module& module, std::string& error);
 void optimizeFunction(Function& function, int self);
+void cleanFunction(Function& function);
 }

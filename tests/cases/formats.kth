@@ -1,0 +1,27 @@
+struct Row {
+    name
+    price
+}
+
+x = 3.14159
+big = 1234567
+address = 0x7FF6A000
+negative = -42
+output.line("decimals: [{x:.2}] [{x:.0}] [{2.5:.0}] [{-0.004:.2}] [{x:f}]")
+output.line("width: [{x:8.3}] [{x:<8.1}] [{x:^9.2}] [{negative:6}] [{negative:<6}]")
+output.line("groups: [{big:,}] [{-1234567:,}] [{999:,}] [{1234567.891:,.2}]")
+output.line("bases: [{address:x}] [{address:#X}] [{255:b}] [{8:o}] [{-1:x}] [{0:#b}]")
+output.line("zeros: [{big:010}] [{negative:06}] [{7:03}] [{x:07.2}]")
+output.line("percent: [{0.256:.1%}] [{1:%}] [{0.5:.0%}]")
+output.line("text: [{"hi":>5}] [{"hi":^6}] [{"hello":.3}] [{"ab":<4}|] [{"äö":>4}]")
+output.line("large: [{1e20:.1}] [{123456789012345678.0:.0}]")
+rows = [Row("tea", 2.5), Row("cake", 12.25)]
+for row in rows {
+    output.line("row: {row.name:<6}{row.price:>8.2}")
+}
+total = 0
+for i = 0 to 1000 {
+    line = "{i:05} {float(i) / 3.0:.3} {i:x}"
+    total += line.length
+}
+output.line("loop: {total}")

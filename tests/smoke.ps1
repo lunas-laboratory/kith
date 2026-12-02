@@ -107,6 +107,22 @@ if ($SingleExpected -ne "" -and $Different -eq 0) {
 Invoke-KithCase "net"      -Expected @("sent: 62", "status: 1", "length: 1", "body: 1")
 Invoke-KithCase "match"    -Expected @("d0: zero", "d2: small", "d50: medium", "d100: large",
                                        "before stop: 2")
+Invoke-KithCase "methods"  -Expected @("add: 1.0 3.0 3.162", "scaled: 2.0 4.0 4.472", "half: 0.5 1.0 1.118",
+                                       "static: 3.0 6.0 6.708", "unit: 0.6 0.8 1.000",
+                                       "pet 0: Rex the Dog knows 2", "pet 1: Tom the Cat knows 0",
+                                       "pet 2: Tweety the Bird knows 1", "tricks: roll 1 0",
+                                       "kinds: 1 2 10 1 []", "level: high", "tree: 10",
+                                       "greet: hello ada! hi bob!hi bob!", "score ada: 3", "score bob: 7",
+                                       "cells: 00=1 01=2 10=3 11=4", "text: a+b+c 2 kith 3")
+Invoke-KithCase "formats"  -Expected @("decimals: [3.14] [3] [3] [-0.00] [3.141590]",
+                                       "width: [   3.142] [3.1     ] [  3.14   ] [   -42] [-42   ]",
+                                       "groups: [1,234,567] [-1,234,567] [999] [1,234,567.89]",
+                                       "bases: [7ff6a000] [0X7FF6A000] [11111111] [10] [ffffffffffffffff] [0b0]",
+                                       "zeros: [0001234567] [-00042] [007] [0003.14]",
+                                       "percent: [25.6%] [100.000000%] [50%]",
+                                       "text: [   hi] [  hi  ] [hel] [ab  |]",
+                                       "large: [100000000000000000000.0] [123456789012345680]",
+                                       "row: tea       2.50", "row: cake     12.25", "loop: 16398")
 Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.500000000",
                                        "sep: 1000000", "bin: 15", "exp: 1500.000000000",
                                        "braces: {x}", "hex: KI")
@@ -129,6 +145,27 @@ if ($BusyExit -eq 1 -and $BusyLog.Contains("cannot listen on port 18433") -and !
 } else {
     Write-Host ("[FAIL] busy port stops (exit " + $BusyExit + ")") -ForegroundColor Red
     Write-Host $BusyLog
+    $Failures++
+}
+
+$DivideSource = Join-Path $BuildDirectory "divide.kth"
+$DivideProgram = Join-Path $BuildDirectory "divide.exe"
+Set-Content -Path $DivideSource -Value @(
+    "count = 0",
+    "output.line(10 / count)",
+    'output.line("still running")'
+)
+& $Compiler --build $DivideSource -out $DivideProgram --force --backend $Backend --opt-level $OptLevel 2>&1 | Out-Null
+$PreviousPreference = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$DivideLog = & $DivideProgram 2>&1 | Out-String
+$DivideExit = $LASTEXITCODE
+$ErrorActionPreference = $PreviousPreference
+if ($DivideExit -eq 1 -and $DivideLog.Contains("divide.kth:2: error: division by zero") -and !$DivideLog.Contains("still running")) {
+    Write-Host "[PASS] division by zero stops" -ForegroundColor Green
+} else {
+    Write-Host ("[FAIL] division by zero stops (exit " + $DivideExit + ")") -ForegroundColor Red
+    Write-Host $DivideLog
     $Failures++
 }
 

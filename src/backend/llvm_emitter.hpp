@@ -31,6 +31,7 @@ private:
 
     void emitFunction(const Function& function);
     std::string listSlot(const Value& list, const Value& index, const SourcePos& pos);
+    std::string divide(const Value& left, const Value& right, bool quotient, const SourcePos& pos);
     void emitStatements(const std::vector<StmtPtr>& statements);
     void emitStatement(const Stmt& statement);
     Value emitExpression(const Expr& expression);

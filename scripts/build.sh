@@ -22,6 +22,8 @@ sources=(
     src/frontend/parser.cpp
     src/frontend/loader.cpp
     src/semantic/analyzer.cpp
+    src/semantic/analyzer_calls.cpp
+    src/semantic/library.cpp
     src/semantic/constants.cpp
     src/semantic/globals.cpp
     src/semantic/effects.cpp
@@ -48,6 +50,7 @@ sources=(
     src/backend/native_parse.cpp
     src/backend/native_optimize.cpp
     src/backend/native_loops.cpp
+    src/backend/native_inline.cpp
     src/backend/native_codegen.cpp
     src/backend/native_x64.cpp
     src/backend/native_elf.cpp

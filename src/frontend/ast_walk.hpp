@@ -66,6 +66,8 @@ inline bool makesNewContainer(const Expr& expression) {
     if (expression.kind == Expr::Kind::ArrayLiteral) return true;
     return expression.kind == Expr::Kind::Call && expression.text != "array.push" &&
         expression.text != "array.concat" && expression.text != "array.pop" &&
+        expression.text != "array.insert" && expression.text != "array.sort" &&
+        expression.text != "array.reverse" &&
         expression.text != "read" && expression.text != "write" &&
         expression.text != "compiler.black_box" && expression.text != "_kith.value";
 }

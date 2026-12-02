@@ -11,3 +11,29 @@ output.line("{read(numbers, 2)} {write(numbers, 2, 30)} {numbers[2]}")
 scores = map.new()
 scores["a"] = 5
 output.line("{scores.length} {scores.has("a")} {scores.keys()[0]} {scores.values()[0]} {scores.get("b", 9)} {scores.remove("a")} {scores.length}")
+order = [5, -3, 9, 0, -3, 12]
+order = array.sort(order)
+output.line("{order[0]} {order[1]} {order[2]} {order[5]} {array.find(order, 9)} {array.find(order, 4)} {array.has(order, 0)} {array.has(order, 7)}")
+array.reverse(order)
+array.insert(order, 0, 100)
+array.insert(order, order.length, -100)
+taken = array.pop(order, 1)
+output.line("{order.length} {order[0]} {order[1]} {order[order.length - 1]} {taken}")
+names = ["pear", "Fig", "apple", "fig", "banana"]
+array.sort(names)
+output.line("{string.join(names, ",")} {array.find(names, "fig")} {array.has(names, "kiwi")}")
+decimals = [2.5, -1.0, 0.0, -7.25, 3]
+array.sort(decimals)
+output.line("{decimals[0]} {decimals[4]} {array.find(decimals, 3)} {array.has(decimals, -1)}")
+many = []
+for i = 0 to 10000 {
+    many.push((i * 7919) % 10007 - 5000)
+}
+many.sort()
+sorted = 1
+for i = 1 to many.length {
+    if many[i - 1] > many[i] {
+        sorted = 0
+    }
+}
+output.line("{sorted} {many[0]} {many[many.length - 1]} {many.length}")

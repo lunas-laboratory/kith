@@ -25,6 +25,13 @@ struct StructDef {
     SourcePos pos;
     std::vector<std::string> fields;
     std::vector<Type> fieldTypes;
+    std::vector<std::shared_ptr<Expr>> defaults;
+};
+
+struct EnumDef {
+    std::string name;
+    SourcePos pos;
+    std::vector<std::string> members;
 };
 
 struct Expr {
@@ -36,6 +43,7 @@ struct Expr {
     std::int64_t integer = 0;
     double floating = 0.0;
     std::string text;
+    std::string label;
     std::vector<StringPart> stringParts;
     std::vector<ExprPtr> arguments;
     ExprPtr left;
@@ -51,6 +59,7 @@ inline ExprPtr cloneExpr(const Expr& expression) {
     copy->integer = expression.integer;
     copy->floating = expression.floating;
     copy->text = expression.text;
+    copy->label = expression.label;
     for (const auto& part : expression.stringParts)
         copy->stringParts.push_back({part.text,
             part.expression ? cloneExpr(*part.expression) : nullptr, part.pos});
@@ -121,8 +130,10 @@ struct Function {
     Function& operator=(Function&&) noexcept = default;
 
     std::string name;
+    std::string owner;
     SourcePos pos;
     std::vector<std::string> parameters;
+    std::vector<std::shared_ptr<Expr>> defaults;
     std::vector<Type> parameterTypes;
     Type returnType;
     std::vector<StmtPtr> body;
@@ -147,6 +158,7 @@ struct SourceImport {
 
 struct Program {
     std::vector<StructDef> structs;
+    std::vector<EnumDef> enums;
     std::vector<Function> functions;
     std::vector<Constant> constants;
     std::unordered_map<std::string, bool> modules;

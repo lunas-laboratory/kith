@@ -52,6 +52,7 @@ bool Analyzer::analyze(Program& program) {
                            "Add func main() { output.line(\"Hello, Kith!\") } as the entry point.");
 
     for (auto& function : program.functions) collectSlots(function);
+    prepareMethods(program);
     resolveGlobals(program);
     inferTypes(program);
     computeGlobalNeeds(program);
@@ -191,8 +192,16 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 2;
         return true;
     }
-    if (name == "array.pop") {
+    if (name == "array.pop" || name == "array.sort" || name == "array.reverse") {
         arity = 1;
+        return true;
+    }
+    if (name == "array.find" || name == "array.has") {
+        arity = 2;
+        return true;
+    }
+    if (name == "array.insert") {
+        arity = 3;
         return true;
     }
     if (name == "_kith.syscall") {
@@ -208,6 +217,7 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         return true;
     }
     if (name == "int" || name == "float" || name == "_kith.bits" || name == "_kith.bits32" ||
+        name == "_kith.view" ||
         name == "_kith.value" || name == "_kith.value32") {
         arity = 1;
         return true;
@@ -466,6 +476,9 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             return expression.type;
         }
         case Expr::Kind::Call: {
+            if (lowerSpecialCall(function, expression)) return inferExpression(function, expression);
+            resolveCallTarget(function, expression);
+            fillArguments(expression);
             std::vector<Type> arguments;
             arguments.reserve(expression.arguments.size());
             for (auto& argument : expression.arguments)
@@ -473,13 +486,18 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             guessArguments(function, expression);
 
             if (inferMapCall(expression)) return expression.type;
+            if (expression.text == "_kith.format") return expression.type = ValueType::String;
+            if (expression.text == "_kith.pair_first" || expression.text == "_kith.pair_second" ||
+                (!expression.text.empty() && expression.text[0] == '.'))
+                return expression.type = ValueType::Unknown;
             if (expression.text == "_kith.value" || expression.text == "_kith.value32")
                 return expression.type = ValueType::Float;
             if (expression.text == "_kith.release" || expression.text == "_kith.copy" ||
                 expression.text == "free")
                 return expression.type = ValueType::Integer;
             if (expression.text == "_kith.syscall" || expression.text == "_kith.table" ||
-                expression.text == "_kith.bits" || expression.text == "_kith.bits32")
+                expression.text == "_kith.bits" || expression.text == "_kith.bits32" ||
+                expression.text == "_kith.view")
                 return expression.type = ValueType::Integer;
             if (expression.text == "os.output") return expression.type = ValueType::String;
             if (expression.text == "os.run" || expression.text == "_kith.fail")
@@ -605,6 +623,20 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
             if (expression.text == "array.pop")
                 return expression.type = readable(
                     arguments.empty() ? Type() : arguments[0].elementType());
+            if (expression.text == "array.sort" || expression.text == "array.reverse" ||
+                expression.text == "array.insert") {
+                if (!arguments.empty() && arguments[0] == ValueType::Array)
+                    expression.type = arguments[0];
+                makeList(expression, {});
+                if (expression.text == "array.insert" && arguments.size() == 3)
+                    note(learnCell(expression.type.element, arguments[2]));
+                return expression.type;
+            }
+            if (expression.text == "array.find" || expression.text == "array.has") {
+                if (arguments.size() == 2 && arguments[0] == ValueType::Array)
+                    note(learnCell(arguments[0].element, arguments[1]));
+                return expression.type = ValueType::Integer;
+            }
             if (StructDef* definition = findStruct(expression.text)) {
                 for (std::size_t i = 0; i < arguments.size() && i < definition->fields.size(); ++i)
                     setStructFieldType(*definition, i, arguments[i]);
@@ -681,11 +713,15 @@ void Analyzer::guessArguments(Function& function, Expr& call) {
     if (call.text == "map.new") {
         for (std::size_t i = 1; i < arguments.size(); i += 2)
             guessFromUse(function, *arguments[i], call.type.elementType());
-    } else if (call.text.rfind("map.", 0) == 0) {
+    } else if (call.text.rfind("map.", 0) == 0 && call.text != "map.has") {
         guessFromUse(function, *arguments[0], mapType());
     } else if (call.text.rfind("array.", 0) == 0 || call.text == "string.join") {
         guessFromUse(function, *arguments[0], listType());
         if (call.text == "array.push" && arguments.size() == 2)
+            guessFromUse(function, *arguments[1], arguments[0]->type.elementType());
+        if (call.text == "array.insert" && arguments.size() == 3)
+            guessFromUse(function, *arguments[2], arguments[0]->type.elementType());
+        if ((call.text == "array.find" || call.text == "array.has") && arguments.size() == 2)
             guessFromUse(function, *arguments[1], arguments[0]->type.elementType());
     } else if (textFunctions.count(call.text)) {
         guessFromUse(function, *arguments[0], ValueType::String);
@@ -903,7 +939,8 @@ bool Analyzer::inferMapCall(Expr& call) {
 
 bool Analyzer::storesMaps(const std::string& name) const {
     return functionsByName_.count(name) || isStructConstructor(name) || name == "array" ||
-        name == "array.push" || name == "write" || name == "compiler.black_box";
+        name == "array.push" || name == "array.insert" || name == "write" ||
+        name == "compiler.black_box";
 }
 
 void Analyzer::checkMapKey(const Expr& map, const Expr& key) {
@@ -948,7 +985,9 @@ void Analyzer::checkListCall(const Expr& call) {
     if (arguments.empty() || arguments[0]->type != ValueType::Array) return;
     const Type& list = arguments[0]->type;
     const bool adds = (call.text == "array.push" && arguments.size() == 2) ||
-        (call.text == "write" && arguments.size() == 3);
+        (call.text == "write" && arguments.size() == 3) ||
+        (call.text == "array.insert" && arguments.size() == 3) ||
+        ((call.text == "array.find" || call.text == "array.has") && arguments.size() == 2);
     if (adds && !fitsCell(list.element, arguments.back()->type))
         diagnostics_.error(call.pos, "K217",
             "This value has a different type than the rest of the list.",
@@ -1065,6 +1104,7 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
     }
     if (expression.kind == Expr::Kind::Call) {
         std::size_t expectedArity = 0;
+        if (checkLibraryCall(function, expression, initialized)) return;
         if (expression.text == "free") {
             checkFree(function, expression, initialized);
             return;
@@ -1219,9 +1259,14 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                     diagnostics_.error(expression.pos, "K209", "Unknown function '" + expression.text + "'.",
                                        "Check the function spelling or declare the function.");
             } else if (functionIt->second != expression.arguments.size()) {
-                diagnostics_.error(expression.pos, "K210", "Function '" + expression.text +
-                    "' expects " + std::to_string(functionIt->second) + " argument(s), but got " +
-                    std::to_string(expression.arguments.size()) + ".",
+                const Function& target = *functionsByName_.at(expression.text);
+                const std::size_t self = target.owner.empty() ? 0 : 1;
+                diagnostics_.error(expression.pos, "K210",
+                    std::string(self ? "Method '" : "Function '") + expression.text +
+                    "' expects " + std::to_string(functionIt->second - self) +
+                    " argument(s), but got " +
+                    std::to_string(static_cast<long long>(expression.arguments.size()) -
+                                   static_cast<long long>(self)) + ".",
                     "Make the call match the declared parameter list.");
             } else {
                 checkArgumentDetails(*functionsByName_.at(expression.text), expression);

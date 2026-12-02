@@ -1,5 +1,6 @@
 #include "release_plan.hpp"
 #include "../frontend/ast_walk.hpp"
+#include "library.hpp"
 #include "type_rules.hpp"
 
 namespace kith {
@@ -13,7 +14,7 @@ bool isProducer(const std::string& name) {
         "file.lines", "file.list", "input.line", "env.get", "memory.read_string", "net.recv",
         "net.resolve", "os.output", "sys.hostname", "time.date", "time.clock"
     };
-    return producers.count(name) != 0;
+    return producers.count(name) != 0 || isFormatProducer(name);
 }
 
 bool isGrowth(const Expr& expression) {
@@ -27,7 +28,7 @@ bool isKeep(const Expr& expression) {
 
 const Expr& grownValue(const Expr& expression) {
     const Expr* base = &expression;
-    while (isGrowth(*base) || base->text == "compiler.black_box") {
+    while (returnsFirstList(*base) || base->text == "compiler.black_box") {
         if (base->arguments.empty()) break;
         base = base->arguments.front().get();
     }
@@ -163,7 +164,7 @@ OwnedVariable* ReleasePlanner::find(const std::string& name) {
 
 bool ReleasePlanner::growsItself(const std::string& name, const Expr& value) const {
     const Expr* base = &value;
-    while (isGrowth(*base)) base = base->arguments.front().get();
+    while (returnsFirstList(*base)) base = base->arguments.front().get();
     return base != &value && base->kind == Expr::Kind::Name && base->text == name;
 }
 
@@ -262,6 +263,8 @@ void ReleasePlanner::settleCall(const Expr& call) {
         dropContents(effects_.throughArguments(scope_, passed, callee->receives));
     } else if (call.text == "array.push" && arguments.size() == 2) {
         store(arguments[0].get(), *arguments[1]);
+    } else if (call.text == "array.insert" && arguments.size() == 3) {
+        store(arguments[0].get(), *arguments[2]);
     } else if (call.text == "write" && arguments.size() == 3 &&
                arguments[0]->type == ValueType::Array) {
         store(arguments[0].get(), *arguments[2]);
@@ -332,6 +335,14 @@ Ownership ReleasePlanner::ownershipOfCall(const Expr& call) {
     }
     if (call.text == "compiler.black_box" && arguments.size() == 1)
         return ownership(*arguments[0]);
+    if ((call.text == "array.sort" || call.text == "array.reverse") && arguments.size() == 1)
+        return ownership(*arguments[0]);
+    if (call.text == "array.insert" && arguments.size() == 3) {
+        Ownership result = ownership(*arguments[0]);
+        if (livesInMemory(arguments[0]->type.elementType()) && !ownership(*arguments[2]).all())
+            result.contents = false;
+        return result;
+    }
     if (call.text == "array") {
         if (arguments.size() < 2 || !livesInMemory(arguments[1]->type) ||
             isFixedText(*arguments[1]))

@@ -171,7 +171,8 @@ std::string MasmEmitter::emit(const Program& program) {
     result << "kith_net_table dq 1024 dup(0)\n"
            << "kith_index_text_a db \": error: list position \", 0\n"
            << "kith_index_text_b db \" is outside the list of length \", 0\n"
-           << "kith_index_text_c db 10, 0\n";
+           << "kith_index_text_c db 10, 0\n"
+           << "kith_divide_text db \": error: division by zero\", 10, 0\n";
     result << workerData() << data_.str();
     for (const auto& function : program.functions) {
         if (!function.topLevel) continue;
@@ -220,6 +221,8 @@ std::string MasmEmitter::emit(const Program& program) {
            << "kith_minus db 45, 0\n"
            << "kith_billion dq 041CDCD6500000000h\n"
            << "kith_half dq 03FE0000000000000h\n"
+           << "kith_float_wide dq 043ABC16D674EC800h\n"
+
            << "kith_qpc_frequency dq 0\n"
            << "kith_timer_start_tick dq 0\n"
            << "kith_timer_unit dq 1\n"
@@ -825,121 +828,188 @@ kith_number_err_ready:
     ret
 kith_print_err_i64 ENDP
 
-kith_print_f64 PROC
-    sub rsp, 58h
-    movq rax, xmm0
+)ASM" R"ASM(
+kith_write_digits PROC
+    mov r9, rdx
+    mov rax, rdx
     xor r10d, r10d
-    bt rax, 63
-    jnc kith_float_positive
+    mov r11d, 10
+kith_wd_count:
+    inc r10
+    xor edx, edx
+    div r11
+    test rax, rax
+    jnz kith_wd_count
+    cmp r10, r8
+    jae kith_wd_sized
+    mov r10, r8
+kith_wd_sized:
+    lea r8, [rcx+r10]
+    mov rax, r9
+    mov r9, r8
+kith_wd_fill:
+    xor edx, edx
+    div r11
+    add dl, 48
+    dec r9
+    mov byte ptr [r9], dl
+    cmp r9, rcx
+    jne kith_wd_fill
+    mov rax, r8
+    ret
+kith_write_digits ENDP
+
+kith_float_text PROC
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 170h
+    mov rdi, rcx
+    mov rsi, rcx
+    movq rax, xmm0
+    mov rdx, 7FF0000000000000h
+    mov r8, rax
+    and r8, rdx
+    cmp r8, rdx
+    jne kith_ftext_finite
+    mov r8, 000FFFFFFFFFFFFFh
+    test rax, r8
+    jz kith_ftext_infinite
+    mov dword ptr [rsi], 006E616Eh
+    mov eax, 3
+    jmp kith_ftext_return
+kith_ftext_infinite:
+    test rax, rax
+    jns kith_ftext_plus
+    mov dword ptr [rsi], 666E692Dh
+    mov byte ptr [rsi+4], 0
+    mov eax, 4
+    jmp kith_ftext_return
+kith_ftext_plus:
+    mov dword ptr [rsi], 00666E69h
+    mov eax, 3
+    jmp kith_ftext_return
+kith_ftext_finite:
+    test rax, rax
+    jns kith_ftext_unsigned
+    mov byte ptr [rsi], 45
+    inc rsi
     btr rax, 63
-    mov r10d, 1
-kith_float_positive:
+kith_ftext_unsigned:
     movq xmm0, rax
-    mov qword ptr [rsp+20h], r10
-    cvttsd2si rax, xmm0
-    mov qword ptr [rsp+28h], rax
-    cvtsi2sd xmm1, rax
+    ucomisd xmm0, qword ptr [kith_float_wide]
+    jae kith_ftext_wide
+    cvttsd2si rbx, xmm0
+    cvtsi2sd xmm1, rbx
     subsd xmm0, xmm1
     mulsd xmm0, qword ptr [kith_billion]
     addsd xmm0, qword ptr [kith_half]
     cvttsd2si rax, xmm0
     cmp rax, 1000000000
-    jne kith_float_fraction_ready
+    jne kith_ftext_narrow
     xor eax, eax
-    inc qword ptr [rsp+28h]
-kith_float_fraction_ready:
-    mov qword ptr [rsp+30h], rax
-    cmp qword ptr [rsp+20h], 0
-    je kith_float_sign_done
-    lea rcx, kith_minus
-    call kith_print
-kith_float_sign_done:
-    mov rcx, qword ptr [rsp+28h]
-    call kith_print_i64
-    lea rcx, kith_decimal
-    call kith_print
-    mov rax, qword ptr [rsp+30h]
-    mov r10, 100000000
-    lea r9, [rsp+40h]
-    mov ecx, 9
-kith_float_digit:
+    inc rbx
+kith_ftext_narrow:
+    mov qword ptr [rsp+168h], rax
+    mov rcx, rsi
+    mov rdx, rbx
+    mov r8d, 1
+    call kith_write_digits
+    mov rsi, rax
+    jmp kith_ftext_point
+kith_ftext_wide:
+    mov qword ptr [rsp+168h], 0
+    mov rcx, rax
+    shr rcx, 52
+    sub rcx, 1075
+    mov qword ptr [rsp+160h], rcx
+    mov rdx, 000FFFFFFFFFFFFFh
+    and rax, rdx
+    bts rax, 52
     xor edx, edx
-    div r10
-    add al, 48
-    mov byte ptr [r9], al
-    inc r9
-    mov qword ptr [rsp+30h], rdx
-    mov rax, r10
+    mov r8, 1000000000
+    div r8
+    mov qword ptr [rsp+20h], rdx
+    mov qword ptr [rsp+28h], rax
+    mov ebx, 2
+kith_ftext_grow:
+    mov rcx, qword ptr [rsp+160h]
+    test rcx, rcx
+    jle kith_ftext_print_wide
+    cmp rcx, 29
+    jbe kith_ftext_step
+    mov ecx, 29
+kith_ftext_step:
+    sub qword ptr [rsp+160h], rcx
+    xor r11d, r11d
+    xor r10d, r10d
+    mov r8, 1000000000
+kith_ftext_limb:
+    mov rax, qword ptr [rsp+20h+r10*8]
+    shl rax, cl
+    add rax, r11
     xor edx, edx
-    mov r11d, 10
-    div r11
-    mov r10, rax
-    mov rax, qword ptr [rsp+30h]
-    dec ecx
-    jnz kith_float_digit
-    mov byte ptr [r9], 0
-    lea rcx, [rsp+40h]
+    div r8
+    mov qword ptr [rsp+20h+r10*8], rdx
+    mov r11, rax
+    inc r10
+    cmp r10, rbx
+    jb kith_ftext_limb
+    test r11, r11
+    jz kith_ftext_grow
+    mov qword ptr [rsp+20h+rbx*8], r11
+    inc rbx
+    jmp kith_ftext_grow
+kith_ftext_print_wide:
+    dec rbx
+    mov rcx, rsi
+    mov rdx, qword ptr [rsp+20h+rbx*8]
+    mov r8d, 1
+    call kith_write_digits
+    mov rsi, rax
+kith_ftext_lower:
+    test rbx, rbx
+    jz kith_ftext_point
+    dec rbx
+    mov rcx, rsi
+    mov rdx, qword ptr [rsp+20h+rbx*8]
+    mov r8d, 9
+    call kith_write_digits
+    mov rsi, rax
+    jmp kith_ftext_lower
+kith_ftext_point:
+    mov byte ptr [rsi], 46
+    lea rcx, [rsi+1]
+    mov rdx, qword ptr [rsp+168h]
+    mov r8d, 9
+    call kith_write_digits
+    mov byte ptr [rax], 0
+    sub rax, rdi
+kith_ftext_return:
+    add rsp, 170h
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+kith_float_text ENDP
+
+kith_print_f64 PROC
+    sub rsp, 188h
+    lea rcx, [rsp+20h]
+    call kith_float_text
+    lea rcx, [rsp+20h]
     call kith_print
-    add rsp, 58h
+    add rsp, 188h
     ret
 kith_print_f64 ENDP
 
 kith_print_err_f64 PROC
-    sub rsp, 58h
-    movq rax, xmm0
-    xor r10d, r10d
-    bt rax, 63
-    jnc kith_float_err_positive
-    btr rax, 63
-    mov r10d, 1
-kith_float_err_positive:
-    movq xmm0, rax
-    mov qword ptr [rsp+20h], r10
-    cvttsd2si rax, xmm0
-    mov qword ptr [rsp+28h], rax
-    cvtsi2sd xmm1, rax
-    subsd xmm0, xmm1
-    mulsd xmm0, qword ptr [kith_billion]
-    addsd xmm0, qword ptr [kith_half]
-    cvttsd2si rax, xmm0
-    cmp rax, 1000000000
-    jne kith_float_err_fraction_ready
-    xor eax, eax
-    inc qword ptr [rsp+28h]
-kith_float_err_fraction_ready:
-    mov qword ptr [rsp+30h], rax
-    cmp qword ptr [rsp+20h], 0
-    je kith_float_err_sign_done
-    lea rcx, kith_minus
+    sub rsp, 188h
+    lea rcx, [rsp+20h]
+    call kith_float_text
+    lea rcx, [rsp+20h]
     call kith_print_err
-kith_float_err_sign_done:
-    mov rcx, qword ptr [rsp+28h]
-    call kith_print_err_i64
-    lea rcx, kith_decimal
-    call kith_print_err
-    mov rax, qword ptr [rsp+30h]
-    mov r10, 100000000
-    lea r9, [rsp+40h]
-    mov ecx, 9
-kith_float_err_digit:
-    xor edx, edx
-    div r10
-    add al, 48
-    mov byte ptr [r9], al
-    inc r9
-    mov qword ptr [rsp+30h], rdx
-    mov rax, r10
-    xor edx, edx
-    mov r11d, 10
-    div r11
-    mov r10, rax
-    mov rax, qword ptr [rsp+30h]
-    dec ecx
-    jnz kith_float_err_digit
-    mov byte ptr [r9], 0
-    lea rcx, [rsp+40h]
-    call kith_print_err
-    add rsp, 58h
+    add rsp, 188h
     ret
 kith_print_err_f64 ENDP
 
@@ -1087,6 +1157,52 @@ kith_array_put_bad:
     mov r8, r9
     jmp kith_index_fail
 kith_array_put ENDP
+
+kith_divide PROC
+    mov rax, rcx
+    cmp rdx, -1
+    je kith_divide_negate
+    test rdx, rdx
+    jz kith_divide_zero
+    mov rcx, rdx
+    cqo
+    idiv rcx
+    ret
+kith_divide_negate:
+    neg rax
+    ret
+kith_divide_zero:
+    mov rcx, r8
+    jmp kith_divide_fail
+kith_divide ENDP
+
+kith_remainder PROC
+    mov rax, rcx
+    cmp rdx, -1
+    je kith_remainder_none
+    test rdx, rdx
+    jz kith_remainder_zero
+    mov rcx, rdx
+    cqo
+    idiv rcx
+    mov rax, rdx
+    ret
+kith_remainder_none:
+    xor eax, eax
+    ret
+kith_remainder_zero:
+    mov rcx, r8
+    jmp kith_divide_fail
+kith_remainder ENDP
+
+kith_divide_fail PROC
+    sub rsp, 28h
+    lea rdx, kith_divide_text
+    call kith_string_concat
+    mov rcx, rax
+    call kith_fail
+    int 3
+kith_divide_fail ENDP
 
 kith_index_fail PROC
     sub rsp, 48h
@@ -1991,11 +2107,11 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 }
                 emitExpression(function, *expression.right, depth + 1);
                 if (expression.text == "/" || expression.text == "%") {
-                    code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth + 1) << "], rax\n"
-                          << "    mov rax, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
-                          << "    cqo\n"
-                          << "    idiv qword ptr [rbp-" << tempOffset(function, depth + 1) << "]\n";
-                    if (expression.text == "%") code_ << "    mov rax, rdx\n";
+                    code_ << "    mov rdx, rax\n"
+                          << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
+                          << "    lea r8, " << addString(placeName(expression.pos)) << "\n"
+                          << "    call " << (expression.text == "/" ? "kith_divide" : "kith_remainder")
+                          << "\n";
                 } else {
                     const char* leftOp = "rcx";
                     if (spare) {
@@ -3572,7 +3688,9 @@ int MasmEmitter::maxLoop(const std::vector<StmtPtr>& statements, int depth) cons
 }
 
 std::string MasmEmitter::functionLabel(const std::string& name) const {
-    return "kith_fn_" + name;
+    std::string label = "kith_fn_" + name;
+    std::replace(label.begin(), label.end(), '.', '$');
+    return label;
 }
 
 std::string MasmEmitter::fileRuntime() const {
@@ -6683,108 +6801,22 @@ kith_string_from_int ENDP
 kith_string_from_f64 PROC
     push rbx
     push rsi
-    push rdi
-    push r12
-    push r13
-    sub rsp, 50h
-    movq rax, xmm0
-    xor r12d, r12d
-    bt rax, 63
-    jnc kith_from_float_positive
-    btr rax, 63
-    mov r12d, 1
-kith_from_float_positive:
-    movq xmm0, rax
-    cvttsd2si rax, xmm0
-    mov rbx, rax
-    cvtsi2sd xmm1, rax
-    subsd xmm0, xmm1
-    mulsd xmm0, qword ptr [kith_billion]
-    addsd xmm0, qword ptr [kith_half]
-    cvttsd2si rax, xmm0
-    cmp rax, 1000000000
-    jne kith_from_float_fraction_ready
-    xor eax, eax
-    inc rbx
-kith_from_float_fraction_ready:
-    mov rdi, rax
-    mov rax, rbx
-    lea rsi, [rsp+40h]
-    xor r10d, r10d
-    test rax, rax
-    jge kith_from_float_magnitude
-    mov r10d, 1
-    neg rax
-kith_from_float_magnitude:
-kith_from_float_digit:
-    xor edx, edx
-    mov r11d, 10
-    div r11
-    add dl, 48
-    dec rsi
-    mov byte ptr [rsi], dl
-    test rax, rax
-    jne kith_from_float_digit
-    test r10d, r10d
-    jz kith_from_float_int_ready
-    dec rsi
-    mov byte ptr [rsi], 45
-kith_from_float_int_ready:
-    lea rbx, [rsp+40h]
-    sub rbx, rsi
-    mov rax, rbx
-    add rax, 10
-    test r12d, r12d
-    jz kith_from_float_sized
-    inc rax
-kith_from_float_sized:
-    lea rcx, [rax+1]
+    sub rsp, 188h
+    lea rcx, [rsp+20h]
+    call kith_float_text
+    lea rsi, [rax+1]
+    mov rcx, rsi
     call kith_alloc
     test rax, rax
-    jz kith_from_float_fail
-    mov r13, rax
-    mov r10, rax
-    test r12d, r12d
-    jz kith_from_float_no_sign
-    mov byte ptr [r10], 45
-    inc r10
-kith_from_float_no_sign:
-    mov qword ptr [rsp+40h], r10
-    mov rcx, r10
-    mov rdx, rsi
-    mov r8, rbx
+    jz kith_from_float_done
+    mov rbx, rax
+    mov rcx, rax
+    lea rdx, [rsp+20h]
+    mov r8, rsi
     call kith_memcpy
-    mov r10, qword ptr [rsp+40h]
-    add r10, rbx
-    mov byte ptr [r10], 46
-    inc r10
-    lea r10, [r10+9]
-    mov rax, rdi
-    mov r11d, 10
-    mov ecx, 9
-kith_from_float_frac:
-    dec r10
-    xor edx, edx
-    div r11
-    add dl, 48
-    mov byte ptr [r10], dl
-    dec ecx
-    jnz kith_from_float_frac
-    mov byte ptr [r10+9], 0
-    mov rax, r13
-    add rsp, 50h
-    pop r13
-    pop r12
-    pop rdi
-    pop rsi
-    pop rbx
-    ret
-kith_from_float_fail:
-    xor eax, eax
-    add rsp, 50h
-    pop r13
-    pop r12
-    pop rdi
+    mov rax, rbx
+kith_from_float_done:
+    add rsp, 188h
     pop rsi
     pop rbx
     ret
@@ -7274,10 +7306,67 @@ kith_math_exp ENDP
 
 kith_math_pow PROC
     sub rsp, 38h
+    xorpd xmm2, xmm2
+    ucomisd xmm1, xmm2
+    jp kith_pow_base
+    je kith_pow_one
+kith_pow_base:
+    ucomisd xmm0, xmm2
+    jp kith_pow_general
+    jne kith_pow_general
+    ucomisd xmm1, xmm2
+    ja kith_pow_zero
+    mov rax, 7FF0000000000000h
+    movq xmm0, rax
+    jmp kith_pow_done
+kith_pow_zero:
+    xorpd xmm0, xmm0
+    jmp kith_pow_done
+kith_pow_one:
+    mov rax, 3FF0000000000000h
+    movq xmm0, rax
+    jmp kith_pow_done
+kith_pow_general:
+    movsd qword ptr [rsp+20h], xmm0
     movsd qword ptr [rsp+28h], xmm1
-    call kith_math_log
-    mulsd xmm0, qword ptr [rsp+28h]
-    call kith_math_exp
+    fld qword ptr [rsp+28h]
+    fld qword ptr [rsp+20h]
+    fabs
+    fyl2x
+    fld st(0)
+    frndint
+    fsub st(1), st(0)
+    fxch st(1)
+    f2xm1
+    fld1
+    faddp st(1), st(0)
+    fscale
+    fstp st(1)
+    fstp qword ptr [rsp+30h]
+    movsd xmm0, qword ptr [rsp+30h]
+    movsd xmm3, qword ptr [rsp+20h]
+    ucomisd xmm3, xmm2
+    jae kith_pow_done
+    movsd xmm3, xmm1
+    roundsd xmm3, xmm3, 3
+    ucomisd xmm3, xmm1
+    jp kith_pow_nan
+    jne kith_pow_nan
+    mov rax, 3FE0000000000000h
+    movq xmm4, rax
+    mulsd xmm4, xmm1
+    movsd xmm3, xmm4
+    roundsd xmm3, xmm3, 3
+    ucomisd xmm3, xmm4
+    je kith_pow_done
+    mov rax, 8000000000000000h
+    movq xmm4, rax
+    xorpd xmm0, xmm4
+    jmp kith_pow_done
+kith_pow_nan:
+    mov rax, 7FF8000000000000h
+    movq xmm0, rax
+kith_pow_done:
     add rsp, 38h
     ret
 kith_math_pow ENDP

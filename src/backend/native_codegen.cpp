@@ -4,6 +4,7 @@
 #include <bit>
 #include <climits>
 #include <cstring>
+#include <limits>
 #include <map>
 
 namespace kith::native {
@@ -772,6 +773,79 @@ private:
         }
     }
 
+    struct Magic {
+        std::int64_t multiplier = 0;
+        int shift = 0;
+    };
+
+    static Magic signedMagic(std::uint64_t divisor) {
+        const std::uint64_t top = std::uint64_t{1} << 63;
+        const std::uint64_t limit = top - 1 - top % divisor;
+        int power = 63;
+        std::uint64_t q1 = top / limit;
+        std::uint64_t r1 = top - q1 * limit;
+        std::uint64_t q2 = top / divisor;
+        std::uint64_t r2 = top - q2 * divisor;
+        std::uint64_t delta = 0;
+        do {
+            ++power;
+            q1 *= 2;
+            r1 *= 2;
+            if (r1 >= limit) {
+                ++q1;
+                r1 -= limit;
+            }
+            q2 *= 2;
+            r2 *= 2;
+            if (r2 >= divisor) {
+                ++q2;
+                r2 -= divisor;
+            }
+            delta = divisor - r2;
+        } while (q1 < delta || (q1 == delta && r1 == 0));
+        return {static_cast<std::int64_t>(q2 + 1), power - 64};
+    }
+
+    static bool multipliesInstead(const Inst& inst) {
+        if (inst.kind != Kind::I64 || !inst.b.isConst() ||
+            (inst.op != Op::SDiv && inst.op != Op::SRem))
+            return false;
+        const std::int64_t divisor = inst.b.number;
+        if (divisor == std::numeric_limits<std::int64_t>::min()) return false;
+        const std::uint64_t size = static_cast<std::uint64_t>(divisor < 0 ? -divisor : divisor);
+        return size >= 3 && (size & (size - 1)) != 0;
+    }
+
+    void emitMagicDivision(const Inst& inst, int dst, bool remainder) {
+        const std::int64_t divisor = inst.b.number;
+        const std::int64_t size = divisor < 0 ? -divisor : divisor;
+        const Magic magic = signedMagic(static_cast<std::uint64_t>(size));
+        const int number = intReg(inst.a, R11);
+        as_.movRI(RAX, magic.multiplier);
+        as_.imulWide(8, number);
+        if (magic.multiplier < 0) as_.aluRR(Alu::Add, 8, RDX, number);
+        if (magic.shift > 0) as_.shiftI(Shift::Sar, 8, RDX, static_cast<std::uint8_t>(magic.shift));
+        as_.movRR(8, RAX, RDX);
+        as_.shiftI(Shift::Shr, 8, RAX, 63);
+        as_.aluRR(Alu::Add, 8, RDX, RAX);
+        if (!remainder) {
+            if (divisor < 0) as_.neg(8, RDX);
+            if (dst != RDX) as_.movRR(8, dst, RDX);
+            commitInt(inst.dst, dst);
+            return;
+        }
+        if (fitsImm(size)) {
+            as_.imulRRI(8, RDX, RDX, static_cast<std::int32_t>(size));
+        } else {
+            as_.movRI(RAX, size);
+            as_.imulRR(8, RDX, RAX);
+        }
+        as_.movRR(8, RAX, number);
+        as_.aluRR(Alu::Sub, 8, RAX, RDX);
+        if (dst != RAX) as_.movRR(8, dst, RAX);
+        commitInt(inst.dst, dst);
+    }
+
     void emitDivision(const Inst& inst) {
         const bool sign = inst.op == Op::SDiv || inst.op == Op::SRem;
         const bool remainder = inst.op == Op::SRem || inst.op == Op::URem;
@@ -782,6 +856,10 @@ private:
             if (shift > 0 && shift < (size * 8 - 1) && inst.kind != Kind::I8 &&
                 inst.kind != Kind::I16 && inst.kind != Kind::I1) {
                 emitPowerDivision(inst, dst, shift, size, sign, remainder);
+                return;
+            }
+            if (multipliesInstead(inst)) {
+                emitMagicDivision(inst, dst, remainder);
                 return;
             }
         }
@@ -1586,6 +1664,7 @@ bool generateCode(Module& module, CodeOutput& output, std::string& error, Target
     output.poolSymbol = module.symbol("kith.native.pool");
     PoolBuilder pool(output.pool);
     pool.constant(0, 0);
+    inlineCalls(module);
     for (auto& function : module.functions) {
         optimizeFunction(function, module.symbol(function.name));
         while (output.assembler.here() % 16 != 0) output.assembler.code.push_back(0xCC);

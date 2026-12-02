@@ -1078,6 +1078,10 @@ private:
 };
 }
 
+void cleanFunction(Function& function) {
+    Cleaner(function).run();
+}
+
 void optimizeFunction(Function& function, int self) {
     Cleaner(function).run();
     Accumulator(function, self).run();

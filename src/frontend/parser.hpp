@@ -23,7 +23,11 @@ private:
     Token consumeName(const std::string& message);
     void skipNewlines();
     Function parseFunction();
-    StructDef parseStruct();
+    StructDef parseStruct(std::vector<Function>& methods);
+    void parseEnum(Program& program);
+    std::shared_ptr<Expr> parseDefault(const Token& name,
+                                       const std::vector<std::shared_ptr<Expr>>& earlier);
+    bool isDefaultValue(const Expr& expression) const;
     std::vector<StmtPtr> parseBlock();
     StmtPtr parseStatement();
     StmtPtr parseSimpleStatement();
@@ -34,7 +38,7 @@ private:
     StmtPtr parseIf();
     StmtPtr parseWhile();
     StmtPtr parseFor();
-    StmtPtr parseForIn(const Token& item);
+    StmtPtr parseForIn(const Token& item, const Token* position);
     StmtPtr parseForClause();
     StmtPtr parseRepeat();
     bool matchTogether();

@@ -8,3 +8,8 @@ output.line("{math.asin(0.5)} {math.acos(0.5)} {math.atan(x)} {math.atan2(y, x)}
 output.line("{math.hypot(3, 4)} {math.lerp(10, 20, 0.25)} {math.copy_sign(3, y)} {math.clamp(15, 0, 10)}")
 output.line("{math.to_degrees(math.pi())} {math.to_radians(180)} {math.tau()} {math.e()}")
 output.line("{math.sqrt(x)} {math.min(3, 2)} {math.max(1.5, 2)}")
+output.line("{math.pow(10.0, 15.0) - 1000000000000000.0} {math.pow(-2.0, 3.0)} {math.pow(-2.0, 2.0)} {math.pow(0.0, 3.0)} {math.pow(7.5, 0.0)} {math.pow(2.0, -2.0)}")
+zero = compiler.black_box(0.0)
+output.line("{zero / zero} {1.0 / zero} {-1.0 / zero} {math.pow(-8.0, 0.5)} {math.pow(0.0, -1.0)}")
+output.line("{1e20} {-2.5e30} {-0.0}")
+output.line(123456789012345678901.0)

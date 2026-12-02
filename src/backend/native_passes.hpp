@@ -33,4 +33,5 @@ std::vector<int> dominators(const Function& function, const std::vector<int>& or
 void hoistLoopInvariants(Function& function);
 void promoteLoopMemory(Function& function);
 void rotateLoops(Function& function);
+void inlineCalls(Module& module);
 }
