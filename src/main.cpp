@@ -549,6 +549,9 @@ int main(int argc, char** argv) {
             stub.modules["process"] = true;
 #endif
             stub.modules["draw"] = true;
+            kith::addWholeLibrary(stub);
+            kith::lowerLinuxMemory(stub);
+            kith::Optimizer().optimize(stub);
             kith::LlvmEmitter emitter;
             const std::string runtimeText = emitter.emit(stub, kith::EmitMode::Runtime);
             std::ofstream runtimeFile(fs::u8path(argv[i + 1]), std::ios::binary);
@@ -699,9 +702,11 @@ int main(int argc, char** argv) {
     kith::resolveConstants(program, diagnostics);
     const std::size_t checkedFunctions = program.functions.size();
     kith::addLinuxMemory(program, diagnostics);
-    kith::addMapRuntime(program, diagnostics);
-    kith::addFreeRuntime(program, diagnostics);
-    kith::addLibraryRuntime(program, diagnostics);
+    const kith::LibraryCode libraryCode = backend == "native"
+        ? kith::LibraryCode::Declarations : kith::LibraryCode::Bodies;
+    kith::addMapRuntime(program, diagnostics, libraryCode == kith::LibraryCode::Declarations);
+    kith::addFreeRuntime(program, diagnostics, libraryCode == kith::LibraryCode::Declarations);
+    kith::addLibraryRuntime(program, diagnostics, libraryCode);
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
     kith::checkFreedUses(program, diagnostics);
@@ -722,9 +727,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    kith::buildTextInLoops(program);
+    kith::showWholeValues(program, libraryCode);
+    kith::buildTextInLoops(program, libraryCode);
     kith::addReleases(program);
-    kith::lowerLibraryCalls(program);
+    kith::lowerLibraryCalls(program, libraryCode);
     kith::lowerLinuxMemory(program);
     kith::lowerMaps(program);
     kith::Optimizer optimizer;

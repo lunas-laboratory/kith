@@ -1118,7 +1118,9 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             return;
         }
         checkListCall(expression);
-        if (!storesMaps(expression.text))
+        const bool prints = expression.text == "output.line" || expression.text == "output.write" ||
+            expression.text == "output.error";
+        if (!storesMaps(expression.text) && !prints)
             for (const auto& argument : expression.arguments)
                 if (argument->type == ValueType::Map)
                     diagnostics_.error(argument->pos, "K268", "A whole map cannot be used here.",

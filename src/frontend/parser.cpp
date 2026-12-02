@@ -321,13 +321,16 @@ std::shared_ptr<Expr> Parser::parseDefault(const Token& name,
     if (!isDefaultValue(*value))
         diagnostics_.error(value->pos, "K131",
             "The default value of '" + name.text + "' must be fixed when the program is built.",
-            "Use a number, text, true/false, a constant, an enum member, [] or {}.");
+            "Use a number, text, true/false, a constant, an enum member, [], {} or a struct "
+            "built from those.");
     return std::shared_ptr<Expr>(value.release());
 }
 
 bool Parser::isDefaultValue(const Expr& expression) const {
     if (isConstantValue(expression)) return true;
-    if (expression.kind == Expr::Kind::ArrayLiteral ||
+    const bool constructs = expression.kind == Expr::Kind::Call &&
+        expression.text.find('.') == std::string::npos;
+    if (expression.kind == Expr::Kind::ArrayLiteral || constructs ||
         (expression.kind == Expr::Kind::Call && expression.text == "map.new")) {
         for (const auto& item : expression.arguments)
             if (!isDefaultValue(*item)) return false;

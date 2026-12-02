@@ -59,6 +59,18 @@ inline bool isSyntheticName(const std::string& name) {
     return name.rfind("_kith_", 0) == 0;
 }
 
+inline bool isLibraryName(const std::string& name) {
+    for (const char* prefix : {"_kith_list_", "_kith_sort_", "_kith_fmt_", "_kith_text_",
+                               "_kith_builder_", "_kith_show"})
+        if (name.rfind(prefix, 0) == 0) return true;
+    return name == "_kith_scale_ten";
+}
+
+inline bool isPrecompiledName(const std::string& name) {
+    return isLibraryName(name) || name.rfind("_kith_map_", 0) == 0 ||
+        name.rfind("_kith_seen_", 0) == 0;
+}
+
 inline bool makesNewContainer(const Expr& expression) {
     if (expression.type != ValueType::Array && expression.type != ValueType::Struct &&
         expression.type != ValueType::Map)

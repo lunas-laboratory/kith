@@ -23,7 +23,11 @@ source is never interpreted at runtime.
 The runtime (text, lists, files, network, workers) is written once, as LLVM
 IR inside the emitter. The build scripts compile it a single time with clang
 into `kith-runtime-linux.o` or `kith-runtime-windows.obj`, next to the `kith`
-binary. Building a program
+binary. The parts of the runtime written in Kith (maps, list helpers,
+formats, printing whole values, the text builder, number parsing and the
+helpers of `free` and `together`) are compiled into the same object, so a
+program that uses them only declares them and builds as fast as one that
+does not. Building a program
 then needs no outside tool at all:
 
 1. `backend/native_parse.cpp` reads the IR that the emitter writes for the

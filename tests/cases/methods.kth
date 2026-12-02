@@ -126,3 +126,6 @@ text = "b,c,a"
 parts = text.split(",")
 parts.sort()
 output.line("text: {parts.join("+")} {"x-y".split("-").length} {"Kith".lower()} {"abc".length}")
+output.line("show: {[1, 2]} {Vec(1.0, 2.5)} {{"k": [1]}} {["a\"b"]}")
+output.line(pets[1])
+output.line(tree)

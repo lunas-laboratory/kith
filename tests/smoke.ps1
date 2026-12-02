@@ -114,7 +114,10 @@ Invoke-KithCase "methods"  -Expected @("add: 1.0 3.0 3.162", "scaled: 2.0 4.0 4.
                                        "pet 2: Tweety the Bird knows 1", "tricks: roll 1 0",
                                        "kinds: 1 2 10 1 []", "level: high", "tree: 10",
                                        "greet: hello ada! hi bob!hi bob!", "score ada: 3", "score bob: 7",
-                                       "cells: 00=1 01=2 10=3 11=4", "text: a+b+c 2 kith 3")
+                                       "cells: 00=1 01=2 10=3 11=4", "text: a+b+c 2 kith 3",
+                                       "show: [1, 2] Vec(x=1.000000000, y=2.500000000)",
+                                       'Pet(name="Tom", kind=1, tricks=[])',
+                                       'Node(value=1, children=[Node(value=2, children=[]), Node(value=3, children=[Node(value=4')
 Invoke-KithCase "formats"  -Expected @("decimals: [3.14] [3] [3] [-0.00] [3.141590]",
                                        "width: [   3.142] [3.1     ] [  3.14   ] [   -42] [-42   ]",
                                        "groups: [1,234,567] [-1,234,567] [999] [1,234,567.89]",

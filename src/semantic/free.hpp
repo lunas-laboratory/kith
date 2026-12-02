@@ -5,6 +5,7 @@
 
 namespace kith {
 bool isFree(const Expr& expression);
-void addFreeRuntime(Program& program, Diagnostics& diagnostics);
+void addFreeRuntime(Program& program, Diagnostics& diagnostics, bool declarationsOnly);
+const char* seenRuntimeSource();
 void checkFreedUses(const Program& program, Diagnostics& diagnostics);
 }
