@@ -192,29 +192,33 @@ private:
     ConstantTable resolved_;
 };
 
-bool fixedValue(const Expr& expression) {
+bool fixedValue(const Expr& expression, const std::unordered_set<std::string>& structs) {
     if (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Member)
         return false;
+    if (expression.kind == Expr::Kind::Call && expression.text != "map.new" &&
+        !structs.count(expression.text))
+        return false;
     for (const auto& part : expression.stringParts)
-        if (part.expression && !fixedValue(*part.expression)) return false;
+        if (part.expression && !fixedValue(*part.expression, structs)) return false;
     for (const auto& argument : expression.arguments)
-        if (!fixedValue(*argument)) return false;
-    if (expression.left && !fixedValue(*expression.left)) return false;
-    return !expression.right || fixedValue(*expression.right);
+        if (!fixedValue(*argument, structs)) return false;
+    if (expression.left && !fixedValue(*expression.left, structs)) return false;
+    return !expression.right || fixedValue(*expression.right, structs);
 }
 
 void settleDefaults(std::vector<std::shared_ptr<Expr>>& defaults,
                     const std::vector<std::string>& names, Substituter& substituter,
-                    Diagnostics& diagnostics) {
+                    const std::unordered_set<std::string>& structs, Diagnostics& diagnostics) {
     for (std::size_t i = 0; i < defaults.size(); ++i) {
         if (!defaults[i]) continue;
         ExprPtr value = cloneExpr(*defaults[i]);
         substituter.expression(value);
-        if (!fixedValue(*value)) {
+        if (!fixedValue(*value, structs)) {
             diagnostics.error(value->pos, "K131",
                 "The default value of '" + (i < names.size() ? names[i] : std::string()) +
                     "' must be fixed when the program is built.",
-                "Use a number, text, true/false, a constant, an enum member, [] or {}.");
+                "Use a number, text, true/false, a constant, an enum member, [], {} or a "
+                "struct built from those.");
             makeZero(*value);
         }
         defaults[i] = std::shared_ptr<Expr>(value.release());
@@ -284,6 +288,8 @@ void resolveConstants(Program& program, Diagnostics& diagnostics) {
         ? ConstantTable() : ConstantResolver(program, enums, diagnostics).resolveAll();
 
     Substituter substituter(constants, enums, diagnostics);
+    std::unordered_set<std::string> structs;
+    for (const auto& definition : program.structs) structs.insert(definition.name);
     for (auto& function : program.functions) {
         for (const auto& parameter : function.parameters) {
             if (constants.count(parameter))
@@ -293,10 +299,10 @@ void resolveConstants(Program& program, Diagnostics& diagnostics) {
                     "Rename the parameter; constants are visible in every function.");
         }
         substituter.statements(function.body);
-        settleDefaults(function.defaults, function.parameters, substituter, diagnostics);
+        settleDefaults(function.defaults, function.parameters, substituter, structs, diagnostics);
     }
     for (auto& definition : program.structs)
-        settleDefaults(definition.defaults, definition.fields, substituter, diagnostics);
+        settleDefaults(definition.defaults, definition.fields, substituter, structs, diagnostics);
     for (const auto& definition : program.enums)
         if (substituter.named().count(definition.name) && enums.at(definition.name) == &definition)
             program.functions.push_back(enumNames(definition, constants));

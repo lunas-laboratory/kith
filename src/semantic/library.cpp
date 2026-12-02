@@ -1,6 +1,8 @@
 #include "library.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "../frontend/parser.hpp"
+#include "analyzer.hpp"
+#include "free.hpp"
 #include "build_ast.hpp"
 #include "maps.hpp"
 #include <algorithm>
@@ -908,18 +910,32 @@ func _kith_builder_add(builder, text) {
     while memory.read8(text + size) != 0 {
         size += 1
     }
+    return _kith_builder_bytes(builder, text, size)
+}
+
+func _kith_builder_room(builder, extra) {
     length = memory.read(builder + 8)
     room = memory.read(builder + 16)
-    if length + size + 1 > room {
+    if length + extra + 1 > room {
         room = room * 2
-        if room < length + size + 1 {
-            room = length + size + 1
+        if room < length + extra + 1 {
+            room = length + extra + 1
         }
         memory.write(builder, int(memory.resize(memory.read(builder), room)))
         memory.write(builder + 16, room)
     }
-    memory.copy(memory.read(builder) + length, text, size)
-    memory.write(builder + 8, length + size)
+    return memory.read(builder) + length
+}
+
+func _kith_builder_bytes(builder, text, size) {
+    memory.copy(_kith_builder_room(builder, size), text, size)
+    memory.write(builder + 8, memory.read(builder + 8) + size)
+    return 0
+}
+
+func _kith_builder_byte(builder, byte) {
+    memory.write8(_kith_builder_room(builder, 1), byte)
+    memory.write(builder + 8, memory.read(builder + 8) + 1)
     return 0
 }
 
@@ -936,10 +952,193 @@ func _kith_builder_drop(builder) {
 }
 )KITH";
 
+const char* const kShowRuntime = R"KITH(
+func _kith_show_skip(desc, at) {
+    kind = memory.read8(desc + at)
+    if kind == 76 {
+        return _kith_show_skip(desc, at + 1)
+    }
+    if kind == 77 {
+        return _kith_show_skip(desc, at + 2)
+    }
+    if kind == 83 {
+        at += 1
+        while memory.read8(desc + at) != 46 {
+            at += 1
+        }
+    }
+    return at + 1
+}
+
+func _kith_show_layout(desc, number) {
+    at = 0
+    seen = -1
+    while true {
+        letter = memory.read8(desc + at)
+        if letter == 0 {
+            return at
+        }
+        at += 1
+        if letter == 59 {
+            seen += 1
+            if seen == number {
+                return at
+            }
+        }
+    }
+    return at
+}
+
+func _kith_show_number(builder, value, flags, digits) {
+    text = _kith_fmt_number(value, flags, digits, 0)
+    _kith_builder_add(builder, text)
+    memory.free(text)
+    return 0
+}
+
+func _kith_show_quoted(builder, value) {
+    _kith_builder_byte(builder, 34)
+    start = value
+    at = value
+    while true {
+        byte = memory.read8(at)
+        if byte == 0 {
+            break
+        }
+        escape = 0
+        if byte == 34 || byte == 92 {
+            escape = byte
+        } elif byte == 10 {
+            escape = 110
+        } elif byte == 9 {
+            escape = 116
+        } elif byte == 13 {
+            escape = 114
+        }
+        if escape != 0 {
+            _kith_builder_bytes(builder, start, at - start)
+            _kith_builder_byte(builder, 92)
+            _kith_builder_byte(builder, escape)
+            start = at + 1
+        }
+        at += 1
+    }
+    _kith_builder_bytes(builder, start, at - start)
+    _kith_builder_byte(builder, 34)
+    return 0
+}
+
+func _kith_show_gap(builder, first) {
+    if first == 0 {
+        _kith_builder_byte(builder, 44)
+        _kith_builder_byte(builder, 32)
+    }
+    return 0
+}
+
+func _kith_show_add(builder, value, desc, at, depth) {
+    kind = memory.read8(desc + at)
+    if kind == 105 {
+        return _kith_show_number(builder, value, 0, -1)
+    }
+    if kind == 102 {
+        return _kith_show_number(builder, value, 1536, 9)
+    }
+    if kind == 115 {
+        if depth == 0 {
+            return _kith_builder_add(builder, value)
+        }
+        return _kith_show_quoted(builder, value)
+    }
+    if depth > 40 {
+        return _kith_builder_add(builder, _kith.bits("..."))
+    }
+    if kind == 76 {
+        _kith_builder_byte(builder, 91)
+        if value != 0 {
+            count = memory.read(value)
+            items = memory.read(value + 8)
+            for i = 0 to count {
+                _kith_show_gap(builder, i == 0)
+                _kith_show_add(builder, memory.read(items + i * 8), desc, at + 1, depth + 1)
+            }
+        }
+        _kith_builder_byte(builder, 93)
+        return 0
+    }
+    if kind == 77 {
+        _kith_builder_byte(builder, 123)
+        if value != 0 {
+            used = memory.read(value + 32)
+            entries = memory.read(value + 8)
+            first = 1
+            for i = 0 to used {
+                entry = entries + i * 24
+                if memory.read(entry) != 0 {
+                    _kith_show_gap(builder, first)
+                    first = 0
+                    _kith_show_add(builder, memory.read(entry + 8), desc, at + 1, depth + 1)
+                    _kith_builder_byte(builder, 58)
+                    _kith_builder_byte(builder, 32)
+                    _kith_show_add(builder, memory.read(entry + 16), desc, at + 2, depth + 1)
+                }
+            }
+        }
+        _kith_builder_byte(builder, 125)
+        return 0
+    }
+    if value == 0 {
+        return _kith_builder_add(builder, _kith.bits("none"))
+    }
+    number = 0
+    look = at + 1
+    while memory.read8(desc + look) != 46 {
+        number = number * 10 + memory.read8(desc + look) - 48
+        look += 1
+    }
+    start = _kith_show_layout(desc, number)
+    position = start
+    while memory.read8(desc + position) != 58 {
+        position += 1
+    }
+    _kith_builder_bytes(builder, desc + start, position - start)
+    _kith_builder_byte(builder, 40)
+    position += 1
+    field = 0
+    while true {
+        letter = memory.read8(desc + position)
+        if letter == 0 || letter == 59 {
+            break
+        }
+        _kith_show_gap(builder, field == 0)
+        start = position
+        while memory.read8(desc + position) != 61 {
+            position += 1
+        }
+        _kith_builder_bytes(builder, desc + start, position - start + 1)
+        position += 1
+        _kith_show_add(builder, memory.read(value + field * 8), desc, position, depth + 1)
+        position = _kith_show_skip(desc, position)
+        if memory.read8(desc + position) == 44 {
+            position += 1
+        }
+        field += 1
+    }
+    _kith_builder_byte(builder, 41)
+    return 0
+}
+
+func _kith_show(value, desc) {
+    builder = _kith_builder_start(_kith.bits(""))
+    _kith_show_add(builder, value, desc, 0, 0)
+    text = _kith_builder_text(builder)
+    memory.free(builder)
+    return text
+}
+)KITH";
+
 bool isLibraryFunction(const std::string& name) {
-    return name.rfind("_kith_list_", 0) == 0 || name.rfind("_kith_sort_", 0) == 0 ||
-        name.rfind("_kith_fmt_", 0) == 0 || name.rfind("_kith_text_", 0) == 0 ||
-        name.rfind("_kith_builder_", 0) == 0 || name == "_kith_scale_ten";
+    return isLibraryName(name);
 }
 
 ExprPtr integer(std::int64_t value, const SourcePos& pos) {
@@ -1271,11 +1470,156 @@ private:
     int& next_;
 };
 
+bool showsWhole(const Expr& value) {
+    return value.type == ValueType::Array || value.type == ValueType::Map ||
+        value.type == ValueType::Struct;
+}
+
+class Shapes {
+public:
+    explicit Shapes(const Program& program) : program_(program) {}
+
+    bool used() const { return used_; }
+
+    void statements(std::vector<StmtPtr>& list) {
+        for (auto& statement : list) {
+            expression(statement->target);
+            expression(statement->expression);
+            if (statement->initializer) {
+                std::vector<StmtPtr> one;
+                one.push_back(std::move(statement->initializer));
+                statements(one);
+                statement->initializer = std::move(one.front());
+            }
+            if (statement->step) {
+                std::vector<StmtPtr> one;
+                one.push_back(std::move(statement->step));
+                statements(one);
+                statement->step = std::move(one.front());
+            }
+            for (auto& branch : statement->branches) {
+                expression(branch.condition);
+                statements(branch.body);
+            }
+            statements(statement->elseBody);
+            statements(statement->body);
+        }
+    }
+
+private:
+    void expression(ExprPtr& value) {
+        if (!value) return;
+        expression(value->left);
+        expression(value->right);
+        for (auto& argument : value->arguments) expression(argument);
+        for (auto& part : value->stringParts) {
+            expression(part.expression);
+            if (part.expression && showsWhole(*part.expression)) shown(part.expression);
+        }
+        const bool prints = value->kind == Expr::Kind::Call && value->arguments.size() == 1 &&
+            (value->text == "output.line" || value->text == "output.write" ||
+             value->text == "output.error");
+        if (prints && showsWhole(*value->arguments[0])) shown(value->arguments[0]);
+    }
+
+    void shown(ExprPtr& value) {
+        used_ = true;
+        const SourcePos pos = value->pos;
+        names_.clear();
+        layouts_.clear();
+        std::string shape = describe(value->type);
+        for (const auto& layout : layouts_) shape += ";" + layout;
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(value)));
+        passed.push_back(wrap("_kith.view", ValueType::Integer, text(shape, pos)));
+        value = wrap("_kith.fresh", ValueType::String,
+                     call("_kith_show", ValueType::Integer, pos, std::move(passed)));
+    }
+
+    std::string describe(const Type& type) {
+        switch (type.kind) {
+            case ValueType::Array: return "L" + describe(type.elementType());
+            case ValueType::Map:
+                return std::string("M") + (type.keyType() == ValueType::String ? "s" : "i") +
+                    describe(type.elementType());
+            case ValueType::Struct: return "S" + std::to_string(layoutOf(type.structName)) + ".";
+            case ValueType::Float: return "f";
+            case ValueType::String: return "s";
+            default: return "i";
+        }
+    }
+
+    std::size_t layoutOf(const std::string& name) {
+        for (std::size_t i = 0; i < names_.size(); ++i)
+            if (names_[i] == name) return i;
+        const std::size_t index = names_.size();
+        names_.push_back(name);
+        layouts_.emplace_back();
+        std::string layout = name + ":";
+        for (const auto& definition : program_.structs) {
+            if (definition.name != name) continue;
+            for (std::size_t field = 0; field < definition.fields.size(); ++field) {
+                if (field > 0) layout += ",";
+                layout += definition.fields[field] + "=" + describe(definition.fieldTypes[field]);
+            }
+        }
+        layouts_[index] = layout;
+        return index;
+    }
+
+    const Program& program_;
+    std::vector<std::string> names_;
+    std::vector<std::string> layouts_;
+    bool used_ = false;
+};
+
+bool returnsDecimal(const std::string& name) {
+    return name == "_kith_text_float" || name == "_kith_scale_ten";
+}
+
+void declareOnly(Function& function) {
+    function.body.clear();
+    function.parameterTypes.assign(function.parameters.size(), ValueType::Integer);
+    function.returnType = returnsDecimal(function.name) ? ValueType::Float : ValueType::Integer;
+}
+
+void appendAnalyzed(Program& program, std::initializer_list<const char*> sources,
+                    LibraryCode code = LibraryCode::Bodies) {
+    std::unordered_set<std::string> present;
+    for (const auto& function : program.functions) present.insert(function.name);
+    Diagnostics diagnostics;
+    Program runtime;
+    for (const char* source : sources) {
+        Parser parser("<runtime>", source, diagnostics);
+        Program part = parser.parse(false);
+        for (auto& function : part.functions) runtime.functions.push_back(std::move(function));
+    }
+    if (code == LibraryCode::Declarations) {
+        for (auto& function : runtime.functions) {
+            if (present.count(function.name)) continue;
+            present.insert(function.name);
+            declareOnly(function);
+            program.functions.push_back(std::move(function));
+        }
+        return;
+    }
+    Function entry;
+    entry.name = "main";
+    runtime.functions.push_back(std::move(entry));
+    Analyzer(diagnostics).analyze(runtime);
+    for (auto& function : runtime.functions)
+        if (function.name != "main" && !present.count(function.name))
+            program.functions.push_back(std::move(function));
+}
+
 void appendRuntime(Program& program, const char* file, const char* source,
-                   Diagnostics& diagnostics) {
+                   Diagnostics& diagnostics, LibraryCode code) {
     Parser parser(file, source, diagnostics);
     Program runtime = parser.parse(false);
-    for (auto& function : runtime.functions) program.functions.push_back(std::move(function));
+    for (auto& function : runtime.functions) {
+        if (code == LibraryCode::Declarations) function.body.clear();
+        program.functions.push_back(std::move(function));
+    }
 }
 }
 
@@ -1359,40 +1703,49 @@ ExprPtr buildFormatCall(Expr& format) {
                 call("_kith_fmt_number", ValueType::Integer, pos, std::move(passed)));
 }
 
-void addLibraryRuntime(Program& program, Diagnostics& diagnostics) {
-    bool lists = false;
+void addLibraryRuntime(Program& program, Diagnostics& diagnostics, LibraryCode code) {
     bool formats = false;
-    bool numbers = false;
-    bool builders = false;
-    for (const auto& function : program.functions)
-        visitStatements(function.body, [&](const Stmt& statement) {
-            builders = builders || appendedText(statement) != nullptr;
-        });
     for (const auto& function : program.functions)
         visitAllExpressions(function.body, [&](const Expr& expression) {
-            if (expression.kind != Expr::Kind::Call) return;
-            const std::string& name = expression.text;
-            formats = formats || name == "_kith.format";
-            numbers = numbers || name == "string.parse_int" || name == "string.parse_float" ||
-                name == ".parse_int" || name == ".parse_float";
-            lists = lists || isListHelper(name) || name == "map.has" ||
-                (name == "array.pop" && expression.arguments.size() == 2) ||
-                (!name.empty() && name[0] == '.');
+            formats = formats || (expression.kind == Expr::Kind::Call &&
+                                  expression.text == "_kith.format");
         });
-    if (lists) appendRuntime(program, "<list>", kListRuntime, diagnostics);
-    if (formats) appendRuntime(program, "<format>", kFormatRuntime, diagnostics);
-    if (numbers) appendRuntime(program, "<number>", kNumberRuntime, diagnostics);
-    if (builders) appendRuntime(program, "<builder>", kBuilderRuntime, diagnostics);
+    if (formats) appendRuntime(program, "<format>", kFormatRuntime, diagnostics, code);
 }
 
-void buildTextInLoops(Program& program) {
+void addWholeLibrary(Program& program) {
+    appendAnalyzed(program, {kListRuntime, kNumberRuntime, kFormatRuntime, kBuilderRuntime,
+                             kShowRuntime, mapRuntimeSource(), seenRuntimeSource()});
+}
+
+void showWholeValues(Program& program, LibraryCode code) {
+    Shapes shapes(program);
+    for (auto& function : program.functions) shapes.statements(function.body);
+    if (shapes.used())
+        appendAnalyzed(program, {kFormatRuntime, kBuilderRuntime, kShowRuntime}, code);
+}
+
+void buildTextInLoops(Program& program, LibraryCode code) {
     int next = 0;
     for (auto& function : program.functions)
         if (!isSyntheticName(function.name) || function.name.rfind("_kith_task_", 0) == 0)
             TextBuilder(function, next).run();
+    if (next > 0) appendAnalyzed(program, {kBuilderRuntime}, code);
 }
 
-void lowerLibraryCalls(Program& program) {
+void lowerLibraryCalls(Program& program, LibraryCode code) {
+    bool lists = false;
+    bool numbers = false;
+    for (const auto& function : program.functions)
+        visitAllExpressions(function.body, [&](const Expr& expression) {
+            if (expression.kind != Expr::Kind::Call) return;
+            numbers = numbers || expression.text == "string.parse_int" ||
+                expression.text == "string.parse_float";
+            lists = lists || isListHelper(expression.text) ||
+                (expression.text == "array.pop" && expression.arguments.size() == 2);
+        });
+    if (lists) appendAnalyzed(program, {kListRuntime}, code);
+    if (numbers) appendAnalyzed(program, {kNumberRuntime}, code);
     for (auto& function : program.functions) lowerStatements(function.body);
     dropUnused(program);
 }

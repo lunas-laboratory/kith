@@ -155,7 +155,11 @@ bool isFree(const Expr& expression) {
     return expression.kind == Expr::Kind::Call && expression.text == "free";
 }
 
-void addFreeRuntime(Program& program, Diagnostics& diagnostics) {
+const char* seenRuntimeSource() {
+    return kSeenRuntime;
+}
+
+void addFreeRuntime(Program& program, Diagnostics& diagnostics, bool declarationsOnly) {
     bool used = false;
     for (const auto& function : program.functions) {
         visitAllExpressions(function.body, [&](const Expr& expression) {
@@ -168,7 +172,10 @@ void addFreeRuntime(Program& program, Diagnostics& diagnostics) {
     if (!used) return;
     Parser parser("<free>", kSeenRuntime, diagnostics);
     Program runtime = parser.parse(false);
-    for (auto& function : runtime.functions) program.functions.push_back(std::move(function));
+    for (auto& function : runtime.functions) {
+        if (declarationsOnly) function.body.clear();
+        program.functions.push_back(std::move(function));
+    }
 }
 
 void checkFreedUses(const Program& program, Diagnostics& diagnostics) {

@@ -719,7 +719,7 @@ m["b"] = ["text"]
 
 === K268
 m = {"a": {"b": 1}}
-output.line(m["a"])
+x = math.abs(m["a"])
 
 === K268
 m = {"a": {"b": 1}}

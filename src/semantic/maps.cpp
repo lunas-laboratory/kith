@@ -625,7 +625,11 @@ ExprPtr mapValueBits(ExprPtr value, ValueType stored) {
     return wrapped("_kith.bits", ValueType::Integer, std::move(value));
 }
 
-void addMapRuntime(Program& program, Diagnostics& diagnostics) {
+const char* mapRuntimeSource() {
+    return kMapRuntime;
+}
+
+void addMapRuntime(Program& program, Diagnostics& diagnostics, bool declarationsOnly) {
     bool used = false;
     const auto look = [&](const Expr& expression) {
         const bool textKey = expression.kind == Expr::Kind::Index &&
@@ -645,7 +649,10 @@ void addMapRuntime(Program& program, Diagnostics& diagnostics) {
     if (!used) return;
     Parser parser("<map>", kMapRuntime, diagnostics);
     Program runtime = parser.parse(false);
-    for (auto& function : runtime.functions) program.functions.push_back(std::move(function));
+    for (auto& function : runtime.functions) {
+        if (declarationsOnly) function.body.clear();
+        program.functions.push_back(std::move(function));
+    }
 }
 
 void lowerMaps(Program& program) {

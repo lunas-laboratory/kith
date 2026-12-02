@@ -78,8 +78,11 @@ std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
             function.name == "main" ? ValueType::Integer : function.returnType.kind;
         functionNames_.insert(function.name);
     }
-    if (mode != EmitMode::Runtime)
-        for (const auto& function : program.functions) emitFunction(function);
+    for (const auto& function : program.functions) {
+        const bool library = isPrecompiledName(function.name);
+        if (mode == EmitMode::Runtime ? library : !(mode == EmitMode::Program && library))
+            emitFunction(function);
+    }
     if (hasError()) return {};
 
     std::ostringstream out;

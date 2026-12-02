@@ -697,7 +697,8 @@ as `string`, `file`, `math`, `time` or `map`, cannot call methods, because
 Assigning a map, storing it or passing it to a function shares the same map.
 A `together` loop can read a shared map, or change it in the forms listed
 under [Maps in together loops](#maps-in-together-loops).
-A whole map cannot be printed or passed to most built-ins (K268).
+A whole map can be printed (see [Printing whole values](#printing-whole-values)),
+but not passed to most other built-ins (K268).
 
 ## Structs
 
@@ -870,6 +871,29 @@ empty:
 - The list from `keys()` on a map with whole-number keys cannot take
   decimals (K217).
 - A list cannot contain itself (K217).
+
+### Printing whole values
+
+`output.line`, `output.write`, `output.error` and `{value}` in text show a
+whole list, map or struct, with everything inside it:
+
+~~~kith
+struct Point {
+    x
+    y
+}
+
+output.line([1, 2, 3])                  // [1, 2, 3]
+output.line({"ada": 36, "bob": 41})     // {"ada": 36, "bob": 41}
+output.line(Point(1, 2.5))              // Point(x=1, y=2.500000000)
+names = ["a", "say \"hi\""]
+output.line("names: {names}")           // names: ["a", "say \"hi\""]
+~~~
+
+Text inside a list, map or struct is shown in quotes, with `\"`, `\\`, `\n`,
+`\t` and `\r` written the way they are written in Kith. Maps keep the order
+their keys were added in. Data nested more than 40 levels deep, such as a
+struct that refers back to itself, is cut off with `...`.
 
 ## Strings
 
