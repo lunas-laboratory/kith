@@ -684,6 +684,10 @@ for word in ["tea", "cake", "tea"] {
 | `ages.keys()` / `ages.values()` | new lists, in the order the keys were added |
 | `ages.length` | number of keys |
 
+`counts[word] = counts.get(word, 0) + 1` and `totals[key] += amount` find the
+key once, not twice, when the map holds numbers and the right side only does
+arithmetic: no function calls and no other use of a map.
+
 Looping goes through the keys as they were when the loop started. These
 calls also work on a map inside other data, such as
 `stock["fruit"].has("pear")`. A variable named like a built-in module, such

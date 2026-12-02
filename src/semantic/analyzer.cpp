@@ -715,6 +715,8 @@ void Analyzer::guessArguments(Function& function, Expr& call) {
             guessFromUse(function, *arguments[i], call.type.elementType());
     } else if (call.text.rfind("map.", 0) == 0 && call.text != "map.has") {
         guessFromUse(function, *arguments[0], mapType());
+    } else if (call.text.size() > 1 && call.text[0] == '.') {
+        guessFromUse(function, *arguments[0], methodOwner(call.text.substr(1)));
     } else if (call.text.rfind("array.", 0) == 0 || call.text == "string.join") {
         guessFromUse(function, *arguments[0], listType());
         if (call.text == "array.push" && arguments.size() == 2)
