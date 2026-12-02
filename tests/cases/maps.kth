@@ -1,3 +1,7 @@
+struct Tally {
+    counts
+}
+
 func count_words(text) {
     counts = {}
     for word in string.split(text, " ") {
@@ -69,3 +73,26 @@ code = os.run("echo first && echo second")
 output.line("code: {code}")
 text = os.output("echo captured")
 output.line("output: [{string.trim(text)}] empty: [{os.output("exit 3")}]")
+
+tallies = {}
+sums = {"a": 0.5}
+for word in ["tea", "cake", "tea", "jam", "tea"] {
+    tallies[word] = tallies.get(word, 0) + 1
+    sums[word] = sums.get(word, 1.5) * 2.0 + float(word.length)
+}
+slots = {}
+for i = 0 to 20 {
+    slots[i % 4] = slots.get(i % 4, 100) - i
+    slots[i % 4] += math.max(i, 3)
+}
+tally = Tally({})
+for i = 0 to 10 {
+    tally.counts[i % 3] = tally.counts.get(i % 3, 0) + i * i
+}
+boxes = [{}, {}]
+for i = 0 to 6 {
+    boxes[i % 2][i] = boxes[i % 2].get(i, 7) + 1
+}
+same = tallies
+tallies["tea"] = tallies.get("tea", 0) + same.length
+output.line("updates: {tallies["tea"]} {tallies["cake"]} {sums["tea"]} {slots[0]} {slots[3]} {tally.counts[2]} {boxes[1][5]}")

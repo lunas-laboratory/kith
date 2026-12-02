@@ -65,7 +65,8 @@ run_case globals "visits: 2" "hello, ada and 2 more" "origin.x: 6 scale: 5.00000
 run_case maps "bob: 42 size: 3" "has: 1 0 get: -1" "ada=36 bob=42 cleo=29" "remove: 1 0" \
     "order: bob,cleo,ada" "words: 3 2 1" "prices: 2.250000000 3.500000000 1.000000000" \
     "notes: filled" "many: 4975 41610885000 0 0 90601" "built key: 1" "exit: 1" "run: 7" \
-    "first" "second" "code: 0" "output: [captured] empty: []"
+    "first" "second" "code: 0" "output: [captured] empty: []" \
+    "updates: 6 1 33.000000000 103 100 93 8"
 run_case nested "grid: 81 40 3" "words: bc" "matrix: 1.000000000 0.500000000" "ada: roll 2 7 0" \
     "a=apple+avocado b=bean+beet c=corn" "pear 6 0 1" "same list: 102 99 102 5" "slots: 5 0 77 new" \
     "tree: 10 1" "decimals: 1.000000000 3.000000000 1.000000000 2.500000000 0.000000000" \

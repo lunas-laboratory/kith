@@ -515,6 +515,8 @@ class Generator:
             return ([f"if {name}.length > {position} {{",
                      f"    {target} = {name}.pop({position})", "}"], take)
 
+        source, run = self.make(part, 2)
+
         def put(scope):
             owner = scope.get(name)
             if len(owner) < MOST_ITEMS and len(owner) >= position:

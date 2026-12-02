@@ -40,6 +40,19 @@ std::string kindName(const Type& type) {
 }
 }
 
+Type Analyzer::methodOwner(const std::string& method) const {
+    if (method == "push" || method == "pop" || method == "sort" || method == "reverse" ||
+        method == "insert")
+        return listType();
+    Type found;
+    for (const auto& [name, definition] : structsByName_) {
+        if (!functionsByName_.count(name + "." + method)) continue;
+        if (found == ValueType::Struct) return {};
+        found = structType(name);
+    }
+    return found;
+}
+
 void Analyzer::prepareMethods(Program& program) {
     for (auto& function : program.functions) {
         if (function.owner.empty()) continue;

@@ -1,6 +1,7 @@
 #include "maps.hpp"
 #include "../frontend/ast_walk.hpp"
 #include "../frontend/parser.hpp"
+#include "build_ast.hpp"
 #include <filesystem>
 
 namespace kith {
@@ -147,7 +148,52 @@ func _kith_map_place(map, key, kind, hash) {
     return entry + 16
 }
 
+func _kith_map_number(map, key) {
+    size = memory.read(map + 24)
+    if size == 0 {
+        return 0
+    }
+    hash = (key ^ (key >>> 32)) * 0x9E3779B97F4A7C15
+    hash ^= hash >>> 32
+    if hash == 0 {
+        hash = 1
+    }
+    mark = hash & 0xFFFFFFFF00000000
+    entries = memory.read(map + 8)
+    table = memory.read(map + 16)
+    last = size - 1
+    slot = hash & last
+    while true {
+        stored = memory.read(table + slot * 8)
+        if stored == 0 {
+            return 0
+        }
+        if (stored & 0xFFFFFFFF00000000) == mark {
+            entry = entries + ((stored & 0xFFFFFFFF) - 1) * 24
+            if memory.read(entry + 8) == key {
+                return entry
+            }
+        }
+        slot = (slot + 1) & last
+    }
+    return 0
+}
+
+func _kith_map_entry(map, key, kind) {
+    if kind == 0 {
+        return _kith_map_number(map, key)
+    }
+    return _kith_map_find(map, key, kind, _kith_map_hash(key, kind))
+}
+
 func _kith_map_put(map, key, kind, value) {
+    if kind == 0 {
+        entry = _kith_map_number(map, key)
+        if entry != 0 {
+            memory.write(entry + 16, value)
+            return 0
+        }
+    }
     memory.write(_kith_map_place(map, key, kind, _kith_map_hash(key, kind)), value)
     return 0
 }
@@ -166,19 +212,38 @@ func _kith_map_from(keys, values, kind) {
     return map
 }
 
-func _kith_map_read(map, key, kind, place) {
-    entry = _kith_map_find(map, key, kind, _kith_map_hash(key, kind))
+func _kith_map_value_or(map, key, kind, other) {
+    if kind == 0 {
+        entry = _kith_map_number(map, key)
+        if entry != 0 {
+            return entry + 16
+        }
+    }
+    count = memory.read(map)
+    at = _kith_map_place(map, key, kind, _kith_map_hash(key, kind))
+    if memory.read(map) != count {
+        memory.write(at, other)
+    }
+    return at
+}
+
+func _kith_map_value_at(map, key, kind, place) {
+    entry = _kith_map_entry(map, key, kind)
     if entry == 0 {
         if kind == 0 {
             _kith.fail("{memory.read_string(place)}: error: the map has no key {key}\n")
         }
         _kith.fail("{memory.read_string(place)}: error: the map has no key \"{memory.read_string(key)}\"\n")
     }
-    return memory.read(entry + 16)
+    return entry + 16
+}
+
+func _kith_map_read(map, key, kind, place) {
+    return memory.read(_kith_map_value_at(map, key, kind, place))
 }
 
 func _kith_map_get(map, key, kind, other) {
-    entry = _kith_map_find(map, key, kind, _kith_map_hash(key, kind))
+    entry = _kith_map_entry(map, key, kind)
     if entry == 0 {
         return other
     }
@@ -186,7 +251,7 @@ func _kith_map_get(map, key, kind, other) {
 }
 
 func _kith_map_has(map, key, kind) {
-    return _kith_map_slot(map, key, kind, _kith_map_hash(key, kind)) != 0
+    return _kith_map_entry(map, key, kind) != 0
 }
 
 func _kith_map_remove(map, key, kind) {
@@ -401,6 +466,154 @@ void lower(Stmt& statement) {
     for (auto& branch : statement.branches) lower(branch.condition);
 }
 
+bool onlyReads(const Expr& expression) {
+    if (expression.type == ValueType::Map) return false;
+    switch (expression.kind) {
+        case Expr::Kind::Integer:
+        case Expr::Kind::Float:
+        case Expr::Kind::Name:
+            return true;
+        case Expr::Kind::String:
+            for (const auto& part : expression.stringParts)
+                if (part.expression && !onlyReads(*part.expression)) return false;
+            return true;
+        case Expr::Kind::Unary:
+        case Expr::Kind::Member:
+            return onlyReads(*expression.left);
+        case Expr::Kind::Binary:
+        case Expr::Kind::Index:
+            return onlyReads(*expression.left) && onlyReads(*expression.right);
+        case Expr::Kind::Call: {
+            const bool pure = expression.text.rfind("math.", 0) == 0 ||
+                expression.text == "int" || expression.text == "float";
+            if (!pure) return false;
+            for (const auto& argument : expression.arguments)
+                if (!onlyReads(*argument)) return false;
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+bool mapPlace(const Expr& expression) {
+    if (expression.kind == Expr::Kind::Name) return true;
+    if (expression.kind == Expr::Kind::Member) return onlyReads(*expression.left);
+    if (expression.kind == Expr::Kind::Index)
+        return onlyReads(*expression.left) && onlyReads(*expression.right);
+    return false;
+}
+
+class UpdateFinder {
+public:
+    UpdateFinder(const Expr& map, const Expr& key) : map_(map), key_(key) {}
+
+    bool scan(ExprPtr& expression) {
+        if (!expression) return true;
+        Expr& value = *expression;
+        const bool lookup = value.kind == Expr::Kind::Call && value.text == "map.get" &&
+            value.arguments.size() == 3 && sameExpression(*value.arguments[0], map_) &&
+            sameExpression(*value.arguments[1], key_) && onlyReads(*value.arguments[2]);
+        const bool read = value.kind == Expr::Kind::Index && value.left->type == ValueType::Map &&
+            sameExpression(*value.left, map_) && sameExpression(*value.right, key_);
+        if (lookup || read) {
+            if (found_) return false;
+            found_ = &expression;
+            fallback_ = lookup ? value.arguments[2].get() : nullptr;
+            return true;
+        }
+        if (value.type == ValueType::Map) return false;
+        switch (value.kind) {
+            case Expr::Kind::Integer:
+            case Expr::Kind::Float:
+            case Expr::Kind::Name:
+                return true;
+            case Expr::Kind::String:
+                for (auto& part : value.stringParts)
+                    if (!scan(part.expression)) return false;
+                return true;
+            case Expr::Kind::Unary:
+            case Expr::Kind::Member:
+                return scan(value.left);
+            case Expr::Kind::Binary:
+            case Expr::Kind::Index:
+                return scan(value.left) && scan(value.right);
+            case Expr::Kind::Call:
+                if (value.text.rfind("math.", 0) != 0 && value.text != "int" &&
+                    value.text != "float")
+                    return false;
+                for (auto& argument : value.arguments)
+                    if (!scan(argument)) return false;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    ExprPtr* found() const { return found_; }
+    const Expr* fallback() const { return fallback_; }
+
+private:
+    const Expr& map_;
+    const Expr& key_;
+    ExprPtr* found_ = nullptr;
+    const Expr* fallback_ = nullptr;
+};
+
+bool fuseUpdate(Function& function, Stmt& statement, int& next) {
+    if (statement.kind != Stmt::Kind::Assign || !statement.target ||
+        statement.target->kind != Expr::Kind::Index ||
+        statement.target->left->type != ValueType::Map)
+        return false;
+    Expr& map = *statement.target->left;
+    Expr& key = *statement.target->right;
+    const ValueType stored = map.type.elementType().kind;
+    if ((stored != ValueType::Integer && stored != ValueType::Float) || !mapPlace(map) ||
+        !onlyReads(key) || (key.type != ValueType::Integer && key.type != ValueType::String))
+        return false;
+    UpdateFinder finder(map, key);
+    if (!finder.scan(statement.expression) || !finder.found()) return false;
+
+    const SourcePos pos = statement.pos;
+    const std::string name = "_kith_value_slot_" + std::to_string(next++);
+    build::addVariable(function, name, ValueType::Integer);
+    ExprPtr slot;
+    if (const Expr* fallback = finder.fallback()) {
+        slot = access("_kith_map_value_or", cloneExpr(map), cloneExpr(key));
+        slot->arguments.push_back(mapValueBits(cloneExpr(*fallback), stored));
+    } else {
+        auto place = std::make_unique<Expr>();
+        place->kind = Expr::Kind::String;
+        place->type = ValueType::String;
+        place->pos = map.pos;
+        place->stringParts.push_back({placeName(map.pos), nullptr, map.pos});
+        slot = access("_kith_map_value_at", cloneExpr(map), cloneExpr(key));
+        slot->arguments.push_back(std::move(place));
+    }
+    ExprPtr current = build::callWith("memory.read", ValueType::Integer, pos,
+                                      build::variable(name, ValueType::Integer, pos));
+    if (stored == ValueType::Float) current = wrapped("_kith.value", ValueType::Float, std::move(current));
+    *finder.found() = std::move(current);
+    auto write = std::make_unique<Stmt>();
+    write->kind = Stmt::Kind::Expression;
+    write->pos = pos;
+    write->expression = build::callWith("memory.write", ValueType::Integer, pos,
+        build::variable(name, ValueType::Integer, pos),
+        mapValueBits(std::move(statement.expression), stored));
+    auto start = std::make_unique<Stmt>();
+    start->kind = Stmt::Kind::Assign;
+    start->pos = pos;
+    start->name = name;
+    start->expression = std::move(slot);
+    statement.kind = Stmt::Kind::Block;
+    statement.target.reset();
+    statement.expression.reset();
+    statement.body.clear();
+    statement.body.push_back(std::move(start));
+    statement.body.push_back(std::move(write));
+    return true;
+}
+
 void hideMap(Type& type) {
     if (type == ValueType::Map) type.kind = ValueType::Array;
 }
@@ -436,9 +649,11 @@ void addMapRuntime(Program& program, Diagnostics& diagnostics) {
 }
 
 void lowerMaps(Program& program) {
+    int next = 0;
     for (auto& function : program.functions)
-        visitStatements(function.body, [](const Stmt& statement) {
-            lower(const_cast<Stmt&>(statement));
+        visitStatements(function.body, [&](const Stmt& statement) {
+            Stmt& place = const_cast<Stmt&>(statement);
+            if (!fuseUpdate(function, place, next)) lower(place);
         });
     for (auto& function : program.functions) {
         visitAllExpressions(function.body, [](const Expr& expression) {

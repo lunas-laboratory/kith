@@ -60,6 +60,7 @@ private:
     StructDef* findStruct(const std::string& name);
     const StructDef* findStruct(const std::string& name) const;
     Type structWithField(const std::string& field) const;
+    Type methodOwner(const std::string& method) const;
     int findFieldIndex(const StructDef& definition, const std::string& field) const;
     bool intrinsic(const std::string& name, std::size_t& arity) const;
     BuiltinInfo resolveProcess(const std::string& name) const;
