@@ -40,8 +40,8 @@ Next year: 37
 
 - Whole numbers (`36`) and decimal numbers (`2.5`) are different kinds.
   `7 / 2` is `3`, because dividing two whole numbers gives a whole number.
-- `{price * 2:.2}` shows two digits after the point. Without `:.2` a decimal
-  number shows nine digits.
+- `{price * 2:.2}` shows exactly two digits after the point. Without `:.2` a
+  decimal number shows the shortest text for its value, such as `5.0`.
 
 ## Choosing
 

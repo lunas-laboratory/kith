@@ -990,6 +990,15 @@ kith_ftext_point:
     mov rdx, qword ptr [rsp+168h]
     mov r8d, 9
     call kith_write_digits
+    lea r9, [rcx+1]
+kith_ftext_trim:
+    cmp rax, r9
+    jbe kith_ftext_trim_done
+    cmp byte ptr [rax-1], 48
+    jne kith_ftext_trim_done
+    dec rax
+    jmp kith_ftext_trim
+kith_ftext_trim_done:
     mov byte ptr [rax], 0
     sub rax, rdi
 kith_ftext_return:

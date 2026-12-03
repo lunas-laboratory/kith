@@ -56,31 +56,31 @@ Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
 Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1",
-                                       "label: items: 3, ratio: 1.500000000, tag: hello (40)", "rows: 4 one|two||four", "file rows: 3 a|b|c")
-Invoke-KithCase "math"     -Expected @("sqrt: 3.000000000", "sin90: 1.000000000", "pi_value: 3.14")
-Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.500000000")
+                                       "label: items: 3, ratio: 1.5, tag: hello (32)", "rows: 4 one|two||four", "file rows: 3 a|b|c")
+Invoke-KithCase "math"     -Expected @("sqrt: 3.0", "sin90: 1.0", "pi_value: 3.14")
+Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.5")
 Invoke-KithCase "files"    -Expected @("write: 1", "text: hello", "missing: 0", "listed: 1", "cpu known: 1")
 Invoke-KithCase "modules"  -Expected @("sum: 30", "double: 60")
-Invoke-KithCase "params"   -Expected @("sum: 15", "mix: 16.000000000")
+Invoke-KithCase "params"   -Expected @("sum: 15", "mix: 16.0")
 Invoke-KithCase "bitwise"  -Expected @("and: 10", "or: 171", "xor: 85", "not: -171", "shl: 2720",
                                        "sar: -11", "shr: 15", "wrap: 1", "prec: 1",
                                        "mask: -4294967296", "fnv: 1748694682")
 Invoke-KithCase "compound" -Expected @("total: 5", "element: 43", "steps: 12", "int: 3 -3",
-                                       "float: 3.500000000", "saturate: 9223372036854775807")
-Invoke-KithCase "globals"  -Expected @("visits: 2", "hello, ada and 2 more", "origin.x: 6 scale: 5.000000000",
+                                       "float: 3.5", "saturate: 9223372036854775807")
+Invoke-KithCase "globals"  -Expected @("visits: 2", "hello, ada and 2 more", "origin.x: 6 scale: 5.0",
                                        "calls: 5", "shadow: 100 total: 7", "numbers: 2 4 6")
 Invoke-KithCase "maps"     -Expected @("bob: 42 size: 3", "has: 1 0 get: -1", "ada=36 bob=42 cleo=29",
                                        "remove: 1 0", "order: bob,cleo,ada", "words: 3 2 1",
-                                       "prices: 2.250000000 3.500000000 1.000000000", "notes: filled",
+                                       "prices: 2.25 3.5 1.0", "notes: filled",
                                        "many: 4975 41610885000 0 0 90601", "built key: 1", "exit: 1",
                                        "run: 7", "first", "second", "code: 0", "output: [captured] empty: []",
-                                       "updates: 6 1 33.000000000 103 100 93 8")
-Invoke-KithCase "nested"   -Expected @("grid: 81 40 3", "words: bc", "matrix: 1.000000000 0.500000000", "ada: roll 2 7 0",
+                                       "updates: 6 1 33.0 103 100 93 8")
+Invoke-KithCase "nested"   -Expected @("grid: 81 40 3", "words: bc", "matrix: 1.0 0.5", "ada: roll 2 7 0",
                                        "a=apple+avocado b=bean+beet c=corn", "pear 6 0 1", "same list: 102 99 102 5", "slots: 5 0 77 new",
-                                       "tree: 10 1", "decimals: 1.000000000 3.000000000 1.000000000 2.500000000 0.000000000",
-                                       "values: 1.000000000 1.500000000 2.000000000", "deep: 84", "parts: 2 4 9 4 2", "step0 step1", "together: 3781 roll499 500 25747")
-Invoke-KithCase "memory"   -Expected @("write: 1111", "read: 77 5 4464 44 77", "floats: 1 1.500000000 1 2.000000000", "find: 1 0", "module: 1 listed: 1", "invalid: 0 0 0", "close: 1 0", "protect: 4 2 4")
-Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.500000000", "point: 42 210", "labels: n0-n1-n2")
+                                       "tree: 10 1", "decimals: 1.0 3.0 1.0 2.5 0.0",
+                                       "values: 1.0 1.5 2.0", "deep: 84", "parts: 2 4 9 4 2", "step0 step1", "together: 3781 roll499 500 25747")
+Invoke-KithCase "memory"   -Expected @("write: 1111", "read: 77 5 4464 44 77", "floats: 1 1.5 1 2.0", "find: 1 0", "module: 1 listed: 1", "invalid: 0 0 0", "close: 1 0", "protect: 4 2 4")
+Invoke-KithCase "passing"  -Expected @("first: ada linus", "sum: 3.5", "point: 42 210", "labels: n0-n1-n2")
 Invoke-KithCase "free"     -Expected @("grid: 6 r1c2", "names: a1 new c3", "ages: 9 4", "pet: rex2 c",
     "text freed twice", "together: 20000", "rounds: 14000")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3",
@@ -115,7 +115,7 @@ Invoke-KithCase "methods"  -Expected @("add: 1.0 3.0 3.162", "scaled: 2.0 4.0 4.
                                        "kinds: 1 2 10 1 []", "level: high", "tree: 10",
                                        "greet: hello ada! hi bob!hi bob!", "score ada: 3", "score bob: 7",
                                        "cells: 00=1 01=2 10=3 11=4", "text: a+b+c 2 kith 3",
-                                       "show: [1, 2] Vec(x=1.000000000, y=2.500000000)",
+                                       "show: [1, 2] Vec(x=1.0, y=2.5)",
                                        'Pet(name="Tom", kind=1, tricks=[])',
                                        'Node(value=1, children=[Node(value=2, children=[]), Node(value=3, children=[Node(value=4',
                                        "equal: 1 1 1 1 0", "named: Milou 10 Bird hello x!")
@@ -129,8 +129,8 @@ Invoke-KithCase "formats"  -Expected @("decimals: [3.14] [3] [3] [-0.00] [3.1415
                                        "large: [100000000000000000000.0] [123456789012345680]",
                                        "row: tea       2.50", "row: cake     12.25", "loop: 16398",
                                        "built: 2000 56789 [abc 80000 3000")
-Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.500000000",
-                                       "sep: 1000000", "bin: 15", "exp: 1500.000000000",
+Invoke-KithCase "literals" -Expected @("mb: 3145728", "name: kith", "neg: -2.5",
+                                       "sep: 1000000", "bin: 15", "exp: 1500.0",
                                        "braces: {x}", "hex: KI")
 
 $BusySource = Join-Path $BuildDirectory "busy_port.kth"
