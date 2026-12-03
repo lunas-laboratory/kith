@@ -26,6 +26,7 @@ std::string LlvmEmitter::workerRuntime() const {
 @kith_job_seed = internal global i64 0, align 8
 @kith_job_outputs = internal global ptr null, align 8
 @kith_job_printed = internal global i64 0, align 8
+@kith_fail_chunk = internal global i64 -1, align 8
 @kith_job_next = internal global [8 x i64] zeroinitializer, align 64
 
 define internal ptr @kith_worker_context() {
@@ -178,6 +179,62 @@ done:
   ret void
 }
 
+define internal void @kith_together_note(ptr %place, i64 %reason) {
+entry:
+  %none = icmp eq ptr %place, null
+  br i1 %none, label %done, label %print
+print:
+  %is.nested = icmp eq i64 %reason, 1
+  %is.single = icmp eq i64 %reason, 2
+  %is.alone = icmp eq i64 %reason, 3
+  %is.short = icmp eq i64 %reason, 4
+  %text.a = select i1 %is.short, ptr @kith_note_short, ptr @kith_note_probe
+  %text.b = select i1 %is.alone, ptr @kith_note_alone, ptr %text.a
+  %text.c = select i1 %is.single, ptr @kith_note_single, ptr %text.b
+  %text = select i1 %is.nested, ptr @kith_note_nested, ptr %text.c
+  call void @kith_print_err(ptr @kith_note_head)
+  call void @kith_print_err(ptr %place)
+  call void @kith_print_err(ptr @kith_note_middle)
+  call void @kith_print_err(ptr %text)
+  call void @kith_print_err(ptr @kith_note_tail)
+  br label %done
+done:
+  ret void
+}
+
+define internal void @kith_await_turn(i64 %chunk) {
+entry:
+  call void @AcquireSRWLockExclusive(ptr @kith_order_lock)
+  %known = load i64, ptr @kith_fail_chunk, align 8
+  %earlier = icmp ult i64 %known, %chunk
+  br i1 %earlier, label %other, label %claim
+claim:
+  store i64 %chunk, ptr @kith_fail_chunk, align 8
+  call void @ReleaseSRWLockExclusive(ptr @kith_order_lock)
+  br label %poll
+poll:
+  call void @AcquireSRWLockExclusive(ptr @kith_order_lock)
+  %winner = load i64, ptr @kith_fail_chunk, align 8
+  %printed = load i64, ptr @kith_job_printed, align 8
+  call void @ReleaseSRWLockExclusive(ptr @kith_order_lock)
+  %mine = icmp eq i64 %winner, %chunk
+  br i1 %mine, label %check, label %forever
+check:
+  %ready = icmp uge i64 %printed, %chunk
+  br i1 %ready, label %done, label %wait
+wait:
+  call void @Sleep(i32 1)
+  br label %poll
+other:
+  call void @ReleaseSRWLockExclusive(ptr @kith_order_lock)
+  br label %forever
+forever:
+  call void @Sleep(i32 1000)
+  br label %forever
+done:
+  ret void
+}
+
 define internal void @kith_finish_chunk(i64 %chunk, ptr %context) {
 entry:
   %used.slot = getelementptr inbounds i64, ptr %context, i64 1
@@ -251,8 +308,9 @@ entry:
 
 define internal void @kith_run_job() {
 entry:
-  %context = alloca [5 x i64], align 16
+  %context = alloca [6 x i64], align 16
   store ptr null, ptr %context, align 8
+  %chunk.slot = getelementptr inbounds i64, ptr %context, i64 5
   %used.slot = getelementptr inbounds i64, ptr %context, i64 1
   %room.slot = getelementptr inbounds i64, ptr %context, i64 2
   %seed.slot = getelementptr inbounds i64, ptr %context, i64 3
@@ -278,6 +336,7 @@ loop:
 work:
   %seed = call i64 @kith_chunk_seed(i64 %base, i64 %chunk)
   store i64 %seed, ptr %seed.slot, align 8
+  store i64 %chunk, ptr %chunk.slot, align 8
   call void @kith_run_chunk(ptr %task, ptr %frame, i64 %first, i64 %size, i64 %extra, ptr %parts, i64 %chunk)
   call void @kith_finish_chunk(i64 %chunk, ptr %context)
   br label %loop
@@ -462,6 +521,8 @@ entry:
   %words = load i64, ptr %words.slot, align 8
   %flags.slot = getelementptr inbounds i64, ptr %frame, i64 3
   %flags = load i64, ptr %flags.slot, align 8
+  %place.slot = getelementptr inbounds i64, ptr %frame, i64 4
+  %place = load ptr, ptr %place.slot, align 8
   %some = icmp slt i64 %first, %limit
   %distance = sub i64 %limit, %first
   %rounds = select i1 %some, i64 %distance, i64 0
@@ -493,6 +554,10 @@ divide:
   %r2 = or i1 %quick, %one
   %r3 = or i1 %nested, %r2
   %sequential = or i1 %r3, %alone
+  %why.a = select i1 %quick, i64 4, i64 0
+  %why.b = select i1 %alone, i64 3, i64 %why.a
+  %why.c = select i1 %one, i64 2, i64 %why.b
+  %why = select i1 %nested, i64 1, i64 %why.c
   br i1 %sequential, label %serial, label %probe
 probe:
   %direct = or i1 %waiting, %small
@@ -527,9 +592,15 @@ share:
   br label %settle
 serial:
   %serial.start = phi i64 [ 0, %divide ], [ 1, %measure ]
+  %serial.why = phi i64 [ %why, %divide ], [ 5, %measure ]
+  %warn.bit = and i64 %flags, 4
+  %warns = icmp ne i64 %warn.bit, 0
+  br i1 %warns, label %explain, label %loop
+explain:
+  call void @kith_together_note(ptr %place, i64 %serial.why)
   br label %loop
 loop:
-  %chunk = phi i64 [ %serial.start, %serial ], [ %chunk.next, %work ]
+  %chunk = phi i64 [ %serial.start, %serial ], [ %serial.start, %explain ], [ %chunk.next, %work ]
   %more = icmp ult i64 %chunk, %chunks
   br i1 %more, label %work, label %settle
 work:

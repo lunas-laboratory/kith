@@ -28,6 +28,7 @@ kith_job_wanted dq 0
 kith_job_inside dq 0
 kith_job_outputs dq 0
 kith_job_printed dq 0
+kith_fail_chunk dq -1
 kith_job_gap_before dq 8 dup(0)
 kith_job_next dq 0
 kith_job_gap_after dq 8 dup(0)
@@ -314,11 +315,12 @@ kith_run_chunk ENDP
 kith_run_job PROC
     push rbx
     push rsi
-    sub rsp, 58h
+    sub rsp, 68h
     mov qword ptr [rsp+30h], 0
     mov qword ptr [rsp+38h], 0
     mov qword ptr [rsp+40h], 0
     mov qword ptr [rsp+50h], -1
+    mov qword ptr [rsp+58h], 0
     mov ecx, dword ptr [kith_worker_slot]
     lea rdx, [rsp+30h]
     call TlsSetValue
@@ -331,6 +333,7 @@ kith_run_job_loop:
     mov rdx, rbx
     call kith_chunk_seed
     mov qword ptr [rsp+48h], rax
+    mov qword ptr [rsp+58h], rbx
     lea rcx, kith_job
     mov rdx, rbx
     call kith_run_chunk
@@ -342,11 +345,89 @@ kith_run_job_done:
     mov ecx, dword ptr [kith_worker_slot]
     xor edx, edx
     call TlsSetValue
-    add rsp, 58h
+    add rsp, 68h
     pop rsi
     pop rbx
     ret
 kith_run_job ENDP
+
+kith_together_note PROC
+    push rbx
+    push rsi
+    sub rsp, 28h
+    test rcx, rcx
+    jz kith_together_note_done
+    mov rbx, rcx
+    lea rsi, kith_note_probe
+    lea rax, kith_note_short
+    cmp edx, 4
+    cmove rsi, rax
+    lea rax, kith_note_alone
+    cmp edx, 3
+    cmove rsi, rax
+    lea rax, kith_note_single
+    cmp edx, 2
+    cmove rsi, rax
+    lea rax, kith_note_nested
+    cmp edx, 1
+    cmove rsi, rax
+    lea rcx, kith_note_head
+    call kith_print_err
+    mov rcx, rbx
+    call kith_print_err
+    lea rcx, kith_note_middle
+    call kith_print_err
+    mov rcx, rsi
+    call kith_print_err
+    lea rcx, kith_note_tail
+    call kith_print_err
+kith_together_note_done:
+    add rsp, 28h
+    pop rsi
+    pop rbx
+    ret
+kith_together_note ENDP
+
+kith_await_turn PROC
+    push rbx
+    sub rsp, 30h
+    mov rbx, rcx
+    lea rcx, kith_order_lock
+    call AcquireSRWLockExclusive
+    mov rax, qword ptr [kith_fail_chunk]
+    cmp rax, rbx
+    jb kith_await_turn_other
+    mov qword ptr [kith_fail_chunk], rbx
+    lea rcx, kith_order_lock
+    call ReleaseSRWLockExclusive
+kith_await_turn_poll:
+    lea rcx, kith_order_lock
+    call AcquireSRWLockExclusive
+    mov rax, qword ptr [kith_fail_chunk]
+    mov qword ptr [rsp+20h], rax
+    mov rax, qword ptr [kith_job_printed]
+    mov qword ptr [rsp+28h], rax
+    lea rcx, kith_order_lock
+    call ReleaseSRWLockExclusive
+    cmp qword ptr [rsp+20h], rbx
+    jne kith_await_turn_forever
+    cmp qword ptr [rsp+28h], rbx
+    jae kith_await_turn_done
+    mov ecx, 1
+    call Sleep
+    jmp kith_await_turn_poll
+kith_await_turn_other:
+    lea rcx, kith_order_lock
+    call ReleaseSRWLockExclusive
+kith_await_turn_forever:
+    mov ecx, 1000
+    call Sleep
+    jmp kith_await_turn_forever
+kith_await_turn_done:
+    add rsp, 30h
+    pop rbx
+    ret
+kith_await_turn ENDP
 
 kith_wake_more PROC
     sub rsp, 28h
@@ -598,19 +679,23 @@ kith_together_divide:
     xor r12d, r12d
     call kith_worker_context
     test rax, rax
-    jnz kith_together_serial
+    mov eax, 1
+    jnz kith_together_explain
     cmp rsi, 1
-    je kith_together_serial
+    mov eax, 2
+    je kith_together_explain
     test bl, 2
     jz kith_together_workers
     test r14d, r14d
-    jnz kith_together_serial
+    mov eax, 4
+    jnz kith_together_explain
 kith_together_workers:
     mov r13, rbx
     shr r13, 8
     jz kith_together_default
     cmp r13, 2
-    jb kith_together_serial
+    mov eax, 3
+    jb kith_together_explain
     test bl, 1
     jnz kith_together_share
     test r14d, r14d
@@ -628,7 +713,8 @@ kith_together_default:
     mov r13, rax
 kith_together_known:
     cmp r13, 2
-    jb kith_together_serial
+    mov eax, 3
+    jb kith_together_explain
     test r14d, r14d
     jnz kith_together_share
 kith_together_measure:
@@ -654,13 +740,21 @@ kith_together_measure:
     sub rcx, qword ptr [rsp+60h]
     imul rcx, rcx, 255
     cmp rcx, rax
-    jb kith_together_serial
+    mov eax, 5
+    jb kith_together_explain
 kith_together_share:
     lea rcx, [rsp+20h]
     mov rdx, r12
     mov r8, r13
     call kith_share_job
     jmp kith_together_settle
+kith_together_explain:
+    test bl, 4
+    jz kith_together_serial
+    mov rcx, qword ptr [rsp+28h]
+    mov rcx, qword ptr [rcx+32]
+    mov edx, eax
+    call kith_together_note
 kith_together_serial:
     cmp r12, rsi
     jae kith_together_settle

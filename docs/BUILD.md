@@ -56,7 +56,7 @@ Options for `--build`:
 | `--emit-ir` | keeps the LLVM IR (`--backend llvm`) |
 | `--emit-asm` | keeps the MASM file (`--backend masm`) |
 | `--force` | rebuilds even when nothing changed |
-| `--warn-together` | the program prints a note to standard error when a `together` loop runs serially because its data is shared (also `KITH_WARN_TOGETHER=1`) |
+| `--warn-together` | the program prints a note to standard error, with file and line, whenever a `together` loop runs serially and why (also `KITH_WARN_TOGETHER=1`) |
 | `--quiet` | hides the progress lines (used by `kith run`) |
 
 `--emit-runtime file.ll` writes the runtime as LLVM IR; `build.sh` uses it to make

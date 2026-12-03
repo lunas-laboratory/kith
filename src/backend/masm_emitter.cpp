@@ -228,6 +228,14 @@ std::string MasmEmitter::emit(const Program& program) {
            << "kith_timer_scale_ms dq 0408F400000000000h\n"
            << "kith_timer_scale_100 dq 04059000000000000h\n"
            << "kith_timer_prefix db \"elapsed: \", 0\n"
+           << "kith_note_head db \"note: the together loop at \", 0\n"
+           << "kith_note_middle db \" runs serially: \", 0\n"
+           << "kith_note_tail db 13, 10, 0\n"
+           << "kith_note_nested db \"it is inside another together loop\", 0\n"
+           << "kith_note_single db \"it has only one round\", 0\n"
+           << "kith_note_alone db \"there is only one worker (one core, or KITH_WORKERS=1)\", 0\n"
+           << "kith_note_short db \"its rounds are too short to gain anything\", 0\n"
+           << "kith_note_probe db \"the first round was so short that workers would not pay off\", 0\n"
            << "kith_zero db \"0\", 0\n"
            << "kith_empty_string db 0\n"
            << "kith_shell_open db \"cmd.exe /d /s /c \", 34, 0\n"
@@ -4248,14 +4256,28 @@ kith_os_run PROC
 kith_os_run ENDP
 
 kith_fail PROC
+    push rbx
+    push rsi
     sub rsp, 28h
-    mov qword ptr [rsp+20h], rcx
+    mov rbx, rcx
+    call kith_worker_context
+    mov rsi, rax
+    test rsi, rsi
+    jz kith_fail_report
+    mov rcx, qword ptr [rsi+40]
+    call kith_await_turn
+    mov rcx, qword ptr [rsi]
+    test rcx, rcx
+    jz kith_fail_report
+    mov rdx, qword ptr [rsi+8]
+    call kith_print_held
+kith_fail_report:
     lea rcx, kith_order_lock
     call AcquireSRWLockExclusive
-    mov rcx, qword ptr [rsp+20h]
+    mov rcx, rbx
     call lstrlenA
     mov edx, eax
-    mov rcx, qword ptr [rsp+20h]
+    mov rcx, rbx
     call kith_err_put
     mov ecx, 1
     call ExitProcess

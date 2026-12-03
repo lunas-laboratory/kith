@@ -477,9 +477,17 @@ kith --build program.kth -out program --warn-together
 note: the together loop at program.kth:5 runs serially: a row of 'grid' appears more than once
 ~~~
 
-The note goes to standard error each time such a loop starts. Without the
-option the program has no extra checks or output. Loops that are small, nested
-or on a machine with one core also run serially; those are not reported.
+The note goes to standard error each time such a loop starts. The same option
+also reports the other reasons a loop runs serially, each with the file and
+line of the loop:
+
+- it is inside another `together` loop;
+- it has only one round;
+- there is only one worker (one core, or `KITH_WORKERS=1`);
+- its rounds are too short to gain anything, which Kith knows from the loop's
+  shape or measures with the first round.
+
+Without the option the program prints nothing extra.
 
 ### What may differ
 
@@ -494,8 +502,10 @@ or on a machine with one core also run serially; those are not reported.
   worked out once, before the loop.
 - **Raw memory** (`memory.*` and process memory) is not checked, as
   everywhere in Kith.
-- If the program crashes inside the loop, output that was still waiting for
-  its turn is lost.
+- If the program stops inside the loop, for example by dividing by zero or a
+  position outside a list, it prints the output of the rounds before the
+  failing one and then the error of the earliest failing round, the same as
+  a normal loop would. Rounds after it never print.
 
 ## Expressions
 

@@ -18,6 +18,7 @@ const char* const kPart = "_kith_part";
 
 constexpr std::int64_t kWaitingLoop = 1;
 constexpr std::int64_t kLightLoop = 2;
+constexpr std::int64_t kWarnLoop = 4;
 constexpr std::int64_t kWorkerShift = 256;
 constexpr std::int64_t kMostWorkers = 4096;
 
@@ -447,14 +448,15 @@ private:
         return reasons;
     }
 
-    static ExprPtr loopFlags(const LoopPlan& plan, const SourcePos& pos) {
+    ExprPtr loopFlags(const LoopPlan& plan, const SourcePos& pos) const {
         ExprPtr wanted = callWith("string.parse_int", ValueType::Integer, pos,
             callWith("env.get", ValueType::String, pos, stringLiteral("KITH_WORKERS", pos)));
         wanted = callWith("math.max", ValueType::Integer, pos, integer(0, pos), std::move(wanted));
         wanted = callWith("math.min", ValueType::Integer, pos, integer(kMostWorkers, pos),
                           std::move(wanted));
         return binary("+", integer((plan.waits ? kWaitingLoop : 0) +
-                                   (plan.light ? kLightLoop : 0), pos),
+                                   (plan.light ? kLightLoop : 0) +
+                                   (noteSerialLoops_ ? kWarnLoop : 0), pos),
                       binary("*", std::move(wanted), integer(kWorkerShift, pos),
                              ValueType::Integer),
                       ValueType::Integer);
@@ -632,7 +634,8 @@ private:
 
         Record part = describePart(function, plan, id, pos);
         Record frame("_kith_frame_" + id, pos);
-        for (const char* field : {"_kith_first", "_kith_limit", "_kith_words", "_kith_flags"})
+        for (const char* field : {"_kith_first", "_kith_limit", "_kith_words", "_kith_flags",
+                                  "_kith_place"})
             frame.add(field, ValueType::Integer);
         for (const auto& captured : plan.captured)
             frame.add(captured, variableType(function, captured));
@@ -664,6 +667,10 @@ private:
         values.push_back(counter(limit, pos));
         values.push_back(integer(part.size(), pos));
         values.push_back(loopFlags(plan, pos));
+        values.push_back(noteSerialLoops_
+            ? callWith("_kith.address", ValueType::Integer, pos, stringLiteral(
+                  pos.file + ":" + std::to_string(pos.line), pos))
+            : integer(0, pos));
         for (const auto& captured : plan.captured)
             values.push_back(variable(captured, variableType(function, captured), pos));
         for (const auto& map : plan.maps)

@@ -14,9 +14,6 @@
 - Packages and visibility on top of `#use "file.kth"`.
 - `together` for `while` and C-style loops, and `break` in a `together` loop.
 - `together` writes one more level deep, such as `cubes[y][x][z] = v`.
-- Report every reason a `together` loop runs serially (small, nested, one
-  core), not only shared data, and print the output of finished rounds before
-  a crash inside a `together` loop.
 - A parallel merge for the maps of a `together` loop.
 
 ## Backend
