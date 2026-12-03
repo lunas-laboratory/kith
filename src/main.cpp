@@ -855,7 +855,7 @@ int main(int argc, char** argv) {
         std::error_code directoryError;
         fs::create_directories(outputPath.parent_path(), directoryError);
         std::cout << "[KITH] source    " << absoluteSource << "\n"
-                  << "[KITH] backend   Kith native x64 (own code generator and linker)\n";
+                  << "[KITH] backend   native\n";
         kith::LlvmEmitter emitter;
         const std::string programText = emitter.emit(program, kith::EmitMode::Program);
         if (emitter.hasError()) {
@@ -941,8 +941,7 @@ int main(int argc, char** argv) {
             retainedIr = outputPath;
             retainedIr.replace_extension(".ll");
         }
-        std::cout << "[KITH] backend   LLVM IR -> Clang native x64 (" << optimizationLevel << ")\n"
-                  << "[KITH] optimizing, generating machine code and linking...\n";
+        std::cout << "[KITH] backend   llvm, " << optimizationLevel << "\n";
         if (!runLlvmToolchain(irPath, outputPath, tempDirectory, vcvars,
                               optimizationLevel, retainedIr))
             return 1;
@@ -969,8 +968,7 @@ int main(int argc, char** argv) {
                           << fsErr.message() << "\n";
             }
         }
-        std::cout << "[KITH] backend   MASM / x64 (native executable, no interpreter)\n"
-                  << "[KITH] assembling and linking...\n";
+        std::cout << "[KITH] backend   masm\n";
         if (!runNativeToolchain(assemblyPath, outputPath, tempDirectory, vcvars))
             return 1;
     }
