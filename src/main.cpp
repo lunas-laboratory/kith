@@ -610,8 +610,8 @@ int main(int argc, char** argv) {
                   << "--force rebuilds even when nothing changed. Backends: native (default when\n"
                   << "kith-runtime-*.o/.obj sits next to kith), llvm (needs clang) and masm\n"
                   << "(Windows only).\n"
-                  << "--warn-together makes the program print a note to standard error when a\n"
-                  << "together loop runs serially because its lists or maps share data\n"
+                  << "--warn-together makes the program print a note to standard error, with\n"
+                  << "file and line, whenever a together loop runs serially and why\n"
                   << "(same as KITH_WARN_TOGETHER=1 when building).\n";
         return 0;
     }

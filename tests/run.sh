@@ -345,6 +345,14 @@ KITH
             return
         fi
     done
+    ./kith --build "$source" -out "$out/workers" --force --warn-together >"$out/workers.log" 2>&1
+    local noted
+    noted="$(KITH_WORKERS=1 "$out/workers" 2>&1)"
+    if ! grep -qF "runs serially: there is only one worker" <<<"$noted"; then
+        echo "[FAIL] serial note for KITH_WORKERS=1: got '$noted'"
+        failures=$((failures + 1))
+        return
+    fi
     echo "[PASS] KITH_WORKERS"
 }
 
@@ -382,8 +390,42 @@ check_incremental_build() {
     echo "[PASS] incremental build"
 }
 
+check_crash_in_together() {
+    local plain="$out/crash_plain.kth"
+    local split="$out/crash_together.kth"
+    cat >"$plain" <<'KITH'
+values = [1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 12]
+for i = 0 to 12 {
+    output.line("round {i}")
+    x = 100 / values[i]
+}
+KITH
+    sed 's/to 12 {/to 12 together {/' "$plain" >"$split"
+    if ! ./kith --build "$plain" -out "$out/crash_plain" --force >"$out/crash.log" 2>&1 ||
+        ! ./kith --build "$split" -out "$out/crash_together" --force >"$out/crash.log" 2>&1; then
+        echo "[FAIL] crash in together (compile)"
+        cat "$out/crash.log"
+        failures=$((failures + 1))
+        return
+    fi
+    local wanted
+    wanted="$("$out/crash_plain" 2>&1 | sed 's/crash_plain/X/' || true)"
+    local run
+    for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        local got
+        got="$("$out/crash_together" 2>&1 | sed 's/crash_together/X/' || true)"
+        if [ "$got" != "$wanted" ]; then
+            echo "[FAIL] crash in together: got '$got', want '$wanted'"
+            failures=$((failures + 1))
+            return
+        fi
+    done
+    echo "[PASS] crash in together"
+}
+
 check_serial_note
 check_missing_clang
+check_crash_in_together
 check_worker_count
 check_incremental_build
 check_flush_before_accept

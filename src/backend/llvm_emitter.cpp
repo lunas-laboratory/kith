@@ -517,6 +517,22 @@ entry:
         << byteConstant("@kith_index_text_c", "\n")
         << "define internal void @kith_fail(ptr %text) {\n"
         << "entry:\n"
+        << "  %context = call ptr @kith_worker_context()\n"
+        << "  %outside = icmp eq ptr %context, null\n"
+        << "  br i1 %outside, label %report, label %ordered\n"
+        << "ordered:\n"
+        << "  %chunk.slot = getelementptr inbounds i64, ptr %context, i64 5\n"
+        << "  %chunk = load i64, ptr %chunk.slot, align 8\n"
+        << "  call void @kith_await_turn(i64 %chunk)\n"
+        << "  %used.slot = getelementptr inbounds i64, ptr %context, i64 1\n"
+        << "  %used = load i64, ptr %used.slot, align 8\n"
+        << "  %held = load ptr, ptr %context, align 8\n"
+        << "  %silent = icmp eq ptr %held, null\n"
+        << "  br i1 %silent, label %report, label %show\n"
+        << "show:\n"
+        << "  call void @kith_print_held(ptr %held, i64 %used)\n"
+        << "  br label %report\n"
+        << "report:\n"
         << "  call void @AcquireSRWLockExclusive(ptr @kith_order_lock)\n"
         << "  %length = call i32 @lstrlenA(ptr %text)\n"
         << "  %wide = zext i32 %length to i64\n"
@@ -532,7 +548,15 @@ entry:
             << "  %closed = call i32 @CloseHandle(ptr %thread)\n"
             << "  ret i32 %closed\n"
             << "}\n\n";
-    out << byteConstant("@kith_timer_ms_suffix", std::string(" ms") + lineEnding())
+    out << byteConstant("@kith_note_head", "note: the together loop at ")
+        << byteConstant("@kith_note_middle", " runs serially: ")
+        << byteConstant("@kith_note_tail", lineEnding())
+        << byteConstant("@kith_note_nested", "it is inside another together loop")
+        << byteConstant("@kith_note_single", "it has only one round")
+        << byteConstant("@kith_note_alone", "there is only one worker (one core, or KITH_WORKERS=1)")
+        << byteConstant("@kith_note_short", "its rounds are too short to gain anything")
+        << byteConstant("@kith_note_probe", "the first round was so short that workers would not pay off")
+        << byteConstant("@kith_timer_ms_suffix", std::string(" ms") + lineEnding())
         << byteConstant("@kith_timer_s_suffix", std::string(" s") + lineEnding())
         << byteConstant("@kith_timer_ns_suffix", std::string(" ns") + lineEnding())
         << byteConstant("@kith_reply_head", "HTTP/1.0 200 OK\r\nContent-Length: ")
