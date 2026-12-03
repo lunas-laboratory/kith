@@ -515,6 +515,22 @@ entry:
         << byteConstant("@kith_index_text_a", ": error: list position ")
         << byteConstant("@kith_index_text_b", " is outside the list of length ")
         << byteConstant("@kith_index_text_c", "\n")
+        << "define internal void @kith_char_index_fail(ptr %place, i64 %index, i64 %length) "
+           "cold noinline noreturn {\n"
+        << "entry:\n"
+        << "  %position = call ptr @kith_string_from_int(i64 %index)\n"
+        << "  %count = call ptr @kith_string_from_int(i64 %length)\n"
+        << "  %a = call ptr @kith_string_concat(ptr %place, ptr @kith_char_index_text_a)\n"
+        << "  %b = call ptr @kith_string_concat(ptr %a, ptr %position)\n"
+        << "  %c = call ptr @kith_string_concat(ptr %b, ptr @kith_char_index_text_b)\n"
+        << "  %d = call ptr @kith_string_concat(ptr %c, ptr %count)\n"
+        << "  %e = call ptr @kith_string_concat(ptr %d, ptr @kith_char_index_text_c)\n"
+        << "  call void @kith_fail(ptr %e)\n"
+        << "  unreachable\n"
+        << "}\n\n"
+        << byteConstant("@kith_char_index_text_a", ": error: text position ")
+        << byteConstant("@kith_char_index_text_b", " is outside the text of length ")
+        << byteConstant("@kith_char_index_text_c", "\n")
         << "define internal void @kith_fail(ptr %text) {\n"
         << "entry:\n"
         << "  %context = call ptr @kith_worker_context()\n"
@@ -1346,6 +1362,15 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             return {result, ValueType::Integer};
         }
         case Expr::Kind::Index: {
+            if (expression.left->type == ValueType::String) {
+                Value text = castValue(emitExpression(*expression.left), ValueType::String);
+                Value index = castValue(emitExpression(*expression.right), ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_char_at(ptr " << text.operand
+                      << ", i64 " << index.operand << ", ptr "
+                      << stringPointer(placeName(expression.pos)) << ")\n";
+                return {result, ValueType::String};
+            }
             Value array = castValue(emitExpression(*expression.left), ValueType::Array);
             Value index = castValue(emitExpression(*expression.right), ValueType::Integer);
             const std::string slot = listSlot(array, index, expression.pos);
@@ -5978,6 +6003,26 @@ fin:
   ret ptr %out
 fail:
   ret ptr null
+}
+
+define internal ptr @kith_char_at(ptr %text, i64 %index, ptr %place) {
+entry:
+  %len32 = call i32 @lstrlenA(ptr %text)
+  %len = zext i32 %len32 to i64
+  %inside = icmp ult i64 %index, %len
+  br i1 %inside, label %good, label %bad
+bad:
+  call void @kith_char_index_fail(ptr %place, i64 %index, i64 %len)
+  unreachable
+good:
+  %heap = call ptr @GetProcessHeap()
+  %buf = call ptr @HeapAlloc(ptr %heap, i32 8, i64 2)
+  %src = getelementptr inbounds i8, ptr %text, i64 %index
+  %ch = load i8, ptr %src, align 1
+  store i8 %ch, ptr %buf, align 1
+  %nul = getelementptr inbounds i8, ptr %buf, i64 1
+  store i8 0, ptr %nul, align 1
+  ret ptr %buf
 }
 
 define internal ptr @kith_net_handle(i64 %index) {

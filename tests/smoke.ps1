@@ -56,6 +56,7 @@ Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
 Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1",
+                                       "chars: h d", "built: a-b-c-",
                                        "label: items: 3, ratio: 1.5, tag: hello (32)", "rows: 4 one|two||four", "file rows: 3 a|b|c")
 Invoke-KithCase "math"     -Expected @("sqrt: 3.0", "sin90: 1.0", "pi_value: 3.14")
 Invoke-KithCase "structs"  -Expected @("x: 10", "y2: 99", "speed: 1.5")

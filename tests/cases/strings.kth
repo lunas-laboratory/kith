@@ -12,6 +12,15 @@ output.line("clean: [{clean}]")
 up = string.upper("kith")
 output.line("up: {up}")
 
+first = text[0]
+last = text[text.length - 1]
+output.line("chars: {first} {last}")
+built = ""
+for letter in "abc" {
+    built = "{built}{letter}-"
+}
+output.line("built: {built}")
+
 count = 3
 label = "items: {count}, ratio: {count / 2.0}, tag: {string.slice(text, 0, 5)}"
 output.line("label: {label} ({label.length})")

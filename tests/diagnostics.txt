@@ -1047,3 +1047,8 @@ if x > 9 {
 } else {
     output.line("small")
 }
+
+=== K274
+word = "hello"
+word[0] = "H"
+output.line(word)

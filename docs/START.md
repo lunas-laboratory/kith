@@ -115,6 +115,9 @@ output.line(fruits)
 The first item is number `0`. Asking for a number that is not in the list
 stops the program with the file and line, so mistakes do not go unnoticed.
 
+Text works the same way for reading one character: `name[0]` is the first
+letter, and `for letter in name` walks every character.
+
 ## Maps
 
 A map finds a value by its key.

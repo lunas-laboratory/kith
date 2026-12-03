@@ -447,6 +447,8 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
                 learnKey(expression.left->type, expression.right->type);
             if (expression.left->type == ValueType::Array || expression.left->type == ValueType::Map)
                 return expression.type = readable(expression.left->type.elementType());
+            if (expression.left->type == ValueType::String)
+                return expression.type = ValueType::String;
             return expression.type = ValueType::Unknown;
         }
         case Expr::Kind::Unary: {
@@ -1653,14 +1655,15 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             return;
         }
         if (expression.left->type != ValueType::Unknown &&
-            expression.left->type != ValueType::Array)
+            expression.left->type != ValueType::Array &&
+            expression.left->type != ValueType::String)
             diagnostics_.error(expression.pos, "K250",
-                "Only a list can be used with [ ] like this.",
-                "Write nums[0] for the first item, or make a list with [1, 2, 3].");
+                "Only a list or text can be used with [ ] like this.",
+                "Write nums[0] for the first item, or name[0] for the first character.");
         if (expression.right->type != ValueType::Unknown &&
             expression.right->type != ValueType::Integer)
             diagnostics_.error(expression.pos, "K250",
-                "A list position must be a whole number.",
+                "A list or text position must be a whole number.",
                 "Write nums[i] where i is a whole number, such as 0, 1 or 2.");
         return;
     }
@@ -1756,6 +1759,12 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                                     "This item is a different kind than the rest of the list.",
                                     "Keep every item of this list the same kind.");
                         }
+                        if (statement->target->left &&
+                            statement->target->left->type == ValueType::String)
+                            diagnostics_.error(statement->pos, "K274",
+                                "A character of text cannot be changed this way.",
+                                "Build a new text instead, such as "
+                                "\"{string.slice(name, 0, i)}{x}{string.slice(name, i + 1, name.length)}\".");
                     } else if (statement->target->kind != Expr::Kind::Member)
                         diagnostics_.error(statement->pos, "K245",
                             "Only a struct field or array index can appear on the left of this assignment.",

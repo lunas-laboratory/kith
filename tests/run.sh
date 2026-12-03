@@ -49,7 +49,7 @@ run_case basics "sum: 15" "double: 30" "tail: 42"
 run_case control "n: 8" "total: 207" "either: 1"
 run_case loops "sum: 10" "odds: 5" "walk: 6"
 run_case arrays "first: 10" "second: 99" "filled0: 7" "walk: 139"
-run_case strings "joined: hello!" "head: hello" "ordered: -1" \
+run_case strings "joined: hello!" "head: hello" "ordered: -1" "chars: h d" "built: a-b-c-" \
     "label: items: 3, ratio: 1.5, tag: hello (32)" "rows: 4 one|two||four" "file rows: 3 a|b|c"
 run_case math "sqrt: 3.0" "sin90: 1.0" "pi_value: 3.14"
 run_case structs "x: 10" "y2: 99" "speed: 1.5"
