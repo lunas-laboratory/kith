@@ -108,6 +108,16 @@ bool sameContents(const Type& left, const Type& right) {
         settled(left.element) == settled(right.element);
 }
 
+bool sameShape(const Type& left, const Type& right) {
+    if (left.kind == ValueType::Unknown || right.kind == ValueType::Unknown) return true;
+    if (left.kind != right.kind) return false;
+    if (left.kind == ValueType::Struct) return left.structName == right.structName;
+    if (left.kind == ValueType::Map && !sameShape(left.keyType(), right.keyType())) return false;
+    if (left.kind == ValueType::Array || left.kind == ValueType::Map)
+        return sameShape(left.elementType(), right.elementType());
+    return true;
+}
+
 bool fitsType(const Type& expected, const Type& actual) {
     if (expected.kind == ValueType::Unknown || actual.kind == ValueType::Unknown) return true;
     if (expected.kind == actual.kind) return sameContents(expected, actual);

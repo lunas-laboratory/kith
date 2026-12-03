@@ -1128,6 +1128,109 @@ func _kith_show_add(builder, value, desc, at, depth) {
     return 0
 }
 
+func _kith_show_equal_text(a, b) {
+    while true {
+        x = memory.read8(a)
+        if x != memory.read8(b) {
+            return 0
+        }
+        if x == 0 {
+            return 1
+        }
+        a += 1
+        b += 1
+    }
+    return 0
+}
+
+func _kith_show_equal(a, b, desc, at) {
+    kind = memory.read8(desc + at)
+    if kind == 105 {
+        return a == b
+    }
+    if kind == 102 {
+        return _kith.value(a) == _kith.value(b)
+    }
+    if kind == 115 {
+        return _kith_show_equal_text(a, b)
+    }
+    if a == b {
+        return 1
+    }
+    if a == 0 || b == 0 {
+        return 0
+    }
+    if kind == 76 {
+        count = memory.read(a)
+        if count != memory.read(b) {
+            return 0
+        }
+        left = memory.read(a + 8)
+        right = memory.read(b + 8)
+        for i = 0 to count {
+            if _kith_show_equal(memory.read(left + i * 8), memory.read(right + i * 8), desc, at + 1) == 0 {
+                return 0
+            }
+        }
+        return 1
+    }
+    if kind == 77 {
+        if memory.read(a) != memory.read(b) {
+            return 0
+        }
+        keys = 0
+        if memory.read8(desc + at + 1) == 115 {
+            keys = 1
+        }
+        used = memory.read(a + 32)
+        entries = memory.read(a + 8)
+        for i = 0 to used {
+            entry = entries + i * 24
+            if memory.read(entry) != 0 {
+                other = _kith_map_entry(b, memory.read(entry + 8), keys)
+                if other == 0 {
+                    return 0
+                }
+                if _kith_show_equal(memory.read(entry + 16), memory.read(other + 16), desc, at + 2) == 0 {
+                    return 0
+                }
+            }
+        }
+        return 1
+    }
+    number = 0
+    look = at + 1
+    while memory.read8(desc + look) != 46 {
+        number = number * 10 + memory.read8(desc + look) - 48
+        look += 1
+    }
+    position = _kith_show_layout(desc, number)
+    while memory.read8(desc + position) != 58 {
+        position += 1
+    }
+    position += 1
+    field = 0
+    while true {
+        letter = memory.read8(desc + position)
+        if letter == 0 || letter == 59 {
+            break
+        }
+        while memory.read8(desc + position) != 61 {
+            position += 1
+        }
+        position += 1
+        if _kith_show_equal(memory.read(a + field * 8), memory.read(b + field * 8), desc, position) == 0 {
+            return 0
+        }
+        position = _kith_show_skip(desc, position)
+        if memory.read8(desc + position) == 44 {
+            position += 1
+        }
+        field += 1
+    }
+    return 1
+}
+
 func _kith_show(value, desc) {
     builder = _kith_builder_start(_kith.bits(""))
     _kith_show_add(builder, value, desc, 0, 0)
@@ -1480,6 +1583,7 @@ public:
     explicit Shapes(const Program& program) : program_(program) {}
 
     bool used() const { return used_; }
+    bool compares() const { return compares_; }
 
     void statements(std::vector<StmtPtr>& list) {
         for (auto& statement : list) {
@@ -1516,19 +1620,41 @@ private:
             expression(part.expression);
             if (part.expression && showsWhole(*part.expression)) shown(part.expression);
         }
+        const bool compares = value->kind == Expr::Kind::Binary &&
+            (value->text == "==" || value->text == "!=") && showsWhole(*value->left);
+        if (compares) compared(*value);
         const bool prints = value->kind == Expr::Kind::Call && value->arguments.size() == 1 &&
             (value->text == "output.line" || value->text == "output.write" ||
              value->text == "output.error");
         if (prints && showsWhole(*value->arguments[0])) shown(value->arguments[0]);
     }
 
+    std::string shapeOf(const Type& type) {
+        names_.clear();
+        layouts_.clear();
+        std::string shape = describe(type);
+        for (const auto& layout : layouts_) shape += ";" + layout;
+        return shape;
+    }
+
+    void compared(Expr& test) {
+        used_ = true;
+        compares_ = true;
+        const SourcePos pos = test.pos;
+        const std::string shape = shapeOf(test.left->type);
+        std::vector<ExprPtr> passed;
+        passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(test.left)));
+        passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(test.right)));
+        passed.push_back(wrap("_kith.view", ValueType::Integer, text(shape, pos)));
+        passed.push_back(integer(0, pos));
+        test.left = call("_kith_show_equal", ValueType::Integer, pos, std::move(passed));
+        test.right = integer(1, pos);
+    }
+
     void shown(ExprPtr& value) {
         used_ = true;
         const SourcePos pos = value->pos;
-        names_.clear();
-        layouts_.clear();
-        std::string shape = describe(value->type);
-        for (const auto& layout : layouts_) shape += ";" + layout;
+        const std::string shape = shapeOf(value->type);
         std::vector<ExprPtr> passed;
         passed.push_back(wrap("_kith.view", ValueType::Integer, std::move(value)));
         passed.push_back(wrap("_kith.view", ValueType::Integer, text(shape, pos)));
@@ -1571,6 +1697,7 @@ private:
     std::vector<std::string> names_;
     std::vector<std::string> layouts_;
     bool used_ = false;
+    bool compares_ = false;
 };
 
 bool returnsDecimal(const std::string& name) {
@@ -1721,7 +1848,10 @@ void addWholeLibrary(Program& program) {
 void showWholeValues(Program& program, LibraryCode code) {
     Shapes shapes(program);
     for (auto& function : program.functions) shapes.statements(function.body);
-    if (shapes.used())
+    if (shapes.compares())
+        appendAnalyzed(program, {kFormatRuntime, kBuilderRuntime, kShowRuntime, mapRuntimeSource()},
+                       code);
+    else if (shapes.used())
         appendAnalyzed(program, {kFormatRuntime, kBuilderRuntime, kShowRuntime}, code);
 }
 

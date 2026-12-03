@@ -326,7 +326,7 @@ loop in these forms:
 | `total += x`, `-=`, `*=`, `&=`, `\|=`, `^=` | combined over all rounds |
 | `low = math.min(low, x)`, `high = math.max(high, x)` | smallest or largest value |
 | `if score > best { best = score  winner = name }` | best value and what belongs to it; ties pick the same round as a normal loop |
-| `list = array.push(list, x)`, `array.concat`, `string.concat` | collected **in loop order** |
+| `list.push(x)`, `list = array.push(list, x)`, `array.concat`, `string.concat` | collected **in loop order** |
 | `last = x` | value of the last round that sets it |
 | changes to a map, see [Maps in together loops](#maps-in-together-loops) | combined for each key |
 | `list[i] = x` | each round fills its own slot |
@@ -894,6 +894,21 @@ Text inside a list, map or struct is shown in quotes, with `\"`, `\\`, `\n`,
 `\t` and `\r` written the way they are written in Kith. Maps keep the order
 their keys were added in. Data nested more than 40 levels deep, such as a
 struct that refers back to itself, is cut off with `...`.
+
+### Comparing whole values
+
+`==` and `!=` compare whole lists, maps and structs by what they hold, the
+way Python does: lists item by item, maps by their keys and values in any
+order, and structs field by field, as deep as the data goes:
+
+~~~kith
+output.line([1, 2] == [1, 2])                   // 1
+output.line({"a": 1, "b": 2} == {"b": 2, "a": 1}) // 1
+output.line(Point(1, 2) != Point(1, 3))         // 1
+~~~
+
+Both sides must hold the same kinds of values (K219). Decimals compare as
+numbers, so `0.0` equals `-0.0` and `nan` equals nothing.
 
 ## Strings
 
