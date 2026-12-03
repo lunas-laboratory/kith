@@ -60,46 +60,34 @@ both short-circuit.
 
 ## Going further
 
-Once the core feels easy, Kith has more for bigger programs:
+A struct groups values that belong together, and lists can hold structs:
 
 ```kith
-enum Kind { Cat, Dog }
-
 struct Pet {
     name
-    kind = Kind.Cat
-    tricks = []
-
-    func learn(trick) {
-        self.tricks.push(trick)
-    }
+    age
 }
 
-func describe(pet, loud = false) {
-    text = "{pet.name:<8}{Kind.name(pet.kind)}"
-    if loud {
-        return text.upper()
-    }
-    return text
+pets = [Pet("Rex", 3), Pet("Tom", 5)]
+for pet in pets {
+    output.line("{pet.name} is {pet.age}")
 }
-
-rex = Pet("Rex", kind = Kind.Dog)
-rex.learn("sit")
-output.line(describe(rex, loud = true))
 ```
 
-Structs have methods, fields and parameters can have default values, calls
-can name their arguments, and text, lists and maps have methods too
-(`name.upper()`, `nums.sort()`). `{value:.2}`, `{value:>8}`, `{value:,}` and
-`{value:x}` format numbers and text inside strings.
+When you need more, Kith has it, and each topic is explained on its own in
+`docs/LANGUAGE.md`: struct methods, enums, default values and named
+arguments, methods on text and lists (`name.upper()`, `nums.sort()`),
+formatting like `{value:.2}`, maps, files and the network.
 
 ## Use every core with one word
 
 ```kith
+numbers = [1, 2, 3, 4]
 total = 0
 for n in numbers together {
     total += n * n
 }
+output.line("total: {total}")
 ```
 
 `together` runs the rounds of a loop at the same time. There are no threads
