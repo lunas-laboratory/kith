@@ -3,6 +3,13 @@ import sys
 
 import kith
 
+
+def trimmed_decimal(value):
+    text = f"{value:.9f}"
+    whole, point, fraction = text.partition(".")
+    fraction = fraction.rstrip("0") or "0"
+    return f"{whole}.{fraction}"
+
 LARGEST = 1500
 
 
@@ -167,7 +174,7 @@ class Generator:
 
     def shown(self, kind, value):
         if kind.name == "decimal" and kind.decimals:
-            return f"{value:.9f},"
+            return f"{trimmed_decimal(value)},"
         if kind.name in ("int", "text", "decimal"):
             return f"{value},"
         if kind.name == "map":

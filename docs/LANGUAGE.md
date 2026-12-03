@@ -815,7 +815,7 @@ struct Vec {
 }
 
 v = Vec(3.0, 4.0)
-output.line(v.length())        // 5.000000000
+output.line(v.length())        // 5.0
 v.scale()
 w = v.add(Vec(y = 1.0))
 ~~~
@@ -931,7 +931,7 @@ struct Point {
 
 output.line([1, 2, 3])                  // [1, 2, 3]
 output.line({"ada": 36, "bob": 41})     // {"ada": 36, "bob": 41}
-output.line(Point(1, 2.5))              // Point(x=1, y=2.500000000)
+output.line(Point(1, 2.5))              // Point(x=1, y=2.5)
 names = ["a", "say \"hi\""]
 output.line("names: {names}")           // names: ["a", "say \"hi\""]
 ~~~
@@ -975,6 +975,13 @@ output.line("json: \{\"n\": {n}\}")  // json: {"n": 5}
 
 An interpolation may contain any expression, including calls that take
 strings: `"{string.upper("hi")}"` is `HI`.
+
+A float printed with no format, such as `{x}` or `output.line(x)`, shows the
+shortest text that keeps at least one digit after the point: `5.0`, `2.5`,
+`0.333333333`. This is how decimals print everywhere a format is not given:
+`output.line`, text interpolation, lists, maps and structs, and
+`string.from_float`. Use `{x:.2}` or another format (below) to keep an exact
+number of digits, including trailing zeros.
 
 ### Formatting values
 
@@ -1051,7 +1058,7 @@ again = string.join(words, " ")
 | `string.upper(text)` / `string.lower(text)` | ASCII-only case fold; other bytes unchanged |
 | `string.repeat(text, n)` | `text` copied `n` times; non-positive `n` → `""` |
 | `string.replace(text, old, part)` | every non-overlapping `old` becomes `part`; empty `old` copies `text` |
-| `string.from_int(n)` / `string.from_float(x)` | decimal text, same digits as interpolation (`3.5` → `"3.500000000"`) |
+| `string.from_int(n)` / `string.from_float(x)` | decimal text, same as interpolation (`3.5` → `"3.5"`, `5.0` → `"5.0"`) |
 | `array.slice(a, start, len)` | new array with at most `len` elements from `start`; out-of-range → empty |
 | `string.concat(a, b)` | new heap string `a` then `b` |
 | `string.parse_int(text)` | leading blanks, optional sign, then digits; stops at the first other byte; `0` when there are no digits; numbers beyond the 64-bit range give the nearest limit |

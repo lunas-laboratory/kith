@@ -991,7 +991,24 @@ func _kith_show_layout(desc, number) {
 
 func _kith_show_number(builder, value, flags, digits) {
     text = _kith_fmt_number(value, flags, digits, 0)
-    _kith_builder_add(builder, text)
+    size = 0
+    while memory.read8(text + size) != 0 {
+        size += 1
+    }
+    if digits > 0 {
+        point = size
+        while point > 0 && memory.read8(text + point) != 46 {
+            point -= 1
+        }
+        if point > 0 {
+            trimmed = size
+            while trimmed > point + 2 && memory.read8(text + trimmed - 1) == 48 {
+                trimmed -= 1
+            }
+            size = trimmed
+        }
+    }
+    _kith_builder_bytes(builder, text, size)
     memory.free(text)
     return 0
 }

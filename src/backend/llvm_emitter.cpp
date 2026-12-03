@@ -5138,11 +5138,34 @@ point:
   store i8 46, ptr %end, align 1
   %part.start = getelementptr inbounds i8, ptr %end, i64 1
   %part.end = call ptr @kith_write_digits(ptr %part.start, i64 %part, i64 9)
-  store i8 0, ptr %part.end, align 1
-  %end.int = ptrtoint ptr %part.end to i64
+  %trimmed = call ptr @kith_trim_fraction(ptr %part.start, ptr %part.end)
+  store i8 0, ptr %trimmed, align 1
+  %trimmed.int = ptrtoint ptr %trimmed to i64
   %out.int = ptrtoint ptr %out to i64
-  %length = sub i64 %end.int, %out.int
+  %length = sub i64 %trimmed.int, %out.int
   ret i64 %length
+}
+
+define internal ptr @kith_trim_fraction(ptr %start, ptr %end) {
+entry:
+  %least = getelementptr inbounds i8, ptr %start, i64 1
+  br label %back
+back:
+  %p = phi ptr [ %end, %entry ], [ %p.prev, %back.step ]
+  %at.least = icmp ule ptr %p, %least
+  br i1 %at.least, label %done.min, label %check
+check:
+  %before = getelementptr inbounds i8, ptr %p, i64 -1
+  %c = load i8, ptr %before, align 1
+  %zero = icmp eq i8 %c, 48
+  br i1 %zero, label %back.step, label %done
+back.step:
+  %p.prev = getelementptr inbounds i8, ptr %p, i64 -1
+  br label %back
+done.min:
+  ret ptr %least
+done:
+  ret ptr %p
 }
 
 define internal void @kith_print_f64(double %value) {
