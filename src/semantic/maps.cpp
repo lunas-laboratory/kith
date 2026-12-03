@@ -259,10 +259,29 @@ func _kith_map_remove(map, key, kind) {
     if at == 0 {
         return 0
     }
+    _kith_map_unlink(map, at)
+    return 1
+}
+
+func _kith_map_drop(map, key, kind) {
+    at = _kith_map_slot(map, key, kind, _kith_map_hash(key, kind))
+    if at == 0 {
+        return 0
+    }
+    stored = _kith_map_unlink(map, at)
+    if kind != 0 {
+        _kith.release(stored)
+    }
+    return 1
+}
+
+func _kith_map_unlink(map, at) {
     entries = memory.read(map + 8)
     table = memory.read(map + 16)
     last = memory.read(map + 24) - 1
-    memory.write(entries + ((memory.read(at) & 0xFFFFFFFF) - 1) * 24, 0)
+    entry = entries + ((memory.read(at) & 0xFFFFFFFF) - 1) * 24
+    held = memory.read(entry + 8)
+    memory.write(entry, 0)
     memory.write(map, memory.read(map) - 1)
     hole = (at - table) / 8
     slot = (hole + 1) & last
@@ -277,7 +296,7 @@ func _kith_map_remove(map, key, kind) {
         stored = memory.read(table + slot * 8)
     }
     memory.write(table + hole * 8, 0)
-    return 1
+    return held
 }
 
 func _kith_map_release(map, kind) {
@@ -433,8 +452,9 @@ void lower(ExprPtr& expression) {
         expression = literal(*expression);
     } else if (expression->text == "map.has") {
         expression = access("_kith_map_has", std::move(arguments[0]), std::move(arguments[1]));
-    } else if (expression->text == "map.remove") {
-        expression = access("_kith_map_remove", std::move(arguments[0]), std::move(arguments[1]));
+    } else if (expression->text == "map.remove" || expression->text == "map.drop") {
+        expression = access(expression->text == "map.drop" ? "_kith_map_drop" : "_kith_map_remove",
+                            std::move(arguments[0]), std::move(arguments[1]));
     } else if (expression->text == "map.get") {
         ExprPtr other = mapValueBits(std::move(arguments[2]), type);
         auto result = access("_kith_map_get", std::move(arguments[0]), std::move(arguments[1]));
