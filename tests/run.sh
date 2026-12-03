@@ -423,8 +423,32 @@ KITH
     echo "[PASS] crash in together"
 }
 
+check_start_guide() {
+    local dir="$out/start"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    awk -v dir="$dir" '
+        /^```kith$/ { count++; writing = 1; next }
+        /^```$/ { writing = 0; next }
+        writing { print > (dir "/block" count ".kth") }
+    ' docs/START.md
+    local file
+    local checked=0
+    for file in "$dir"/block*.kth; do
+        if ! ./kith --check "$file" >"$dir/check.log" 2>&1; then
+            echo "[FAIL] start guide: $(basename "$file")"
+            cat "$dir/check.log"
+            failures=$((failures + 1))
+            return
+        fi
+        checked=$((checked + 1))
+    done
+    echo "[PASS] start guide ($checked programs)"
+}
+
 check_serial_note
 check_missing_clang
+check_start_guide
 check_crash_in_together
 check_worker_count
 check_incremental_build
