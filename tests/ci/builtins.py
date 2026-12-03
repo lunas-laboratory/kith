@@ -23,8 +23,8 @@ def main():
                           input=INPUT.get(name, b""))
         output = kith.text(result.stdout)
         if name == "system":
-            checks.check("system timer", re.search(r"Laufzeit: \d+\.\d\d s\n$", output), output)
-            output = re.sub(r"Laufzeit: .*\n$", "", output)
+            checks.check("system timer", re.search(r"elapsed: \d+\.\d\d s\n$", output), output)
+            output = re.sub(r"elapsed: .*\n$", "", output)
             checks.check("system stderr", "to stderr\n" in kith.text(result.stderr))
         expected = source.with_suffix(".out").read_text(encoding="utf-8")
         wanted = expected.splitlines()

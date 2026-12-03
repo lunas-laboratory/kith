@@ -48,8 +48,10 @@ public:
             const auto found = constants_.find(member.empty() ? value->text : member);
             if (found != constants_.end()) {
                 const SourcePos use = value->pos;
+                const std::string label = value->label;
                 value = cloneExpr(*found->second);
                 value->pos = use;
+                value->label = label;
                 return;
             }
             if (!member.empty() && enums_.count(value->left->text)) {

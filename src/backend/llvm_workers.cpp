@@ -485,7 +485,10 @@ divide:
   %quick = and i1 %light, %small
   %one = icmp eq i64 %chunks, 1
   %cpus = call i64 @kith_worker_cpus()
-  %workers = select i1 %waiting, i64 256, i64 %cpus
+  %workers.default = select i1 %waiting, i64 256, i64 %cpus
+  %asked = lshr i64 %flags, 8
+  %chosen = icmp ne i64 %asked, 0
+  %workers = select i1 %chosen, i64 %asked, i64 %workers.default
   %alone = icmp ult i64 %workers, 2
   %r2 = or i1 %quick, %one
   %r3 = or i1 %nested, %r2

@@ -85,7 +85,7 @@ Invoke-KithCase "free"     -Expected @("grid: 6 r1c2", "names: a1 new c3", "ages
     "text freed twice", "together: 20000", "rounds: 14000")
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3",
                                        "maps: 996 997 999001 1000002 668 <2581", "one list: 601 1 135450",
-                                       "grid: 10206 65 5 40068 4", "method push: 100 0 198")
+                                       "grid: 10206 65 5 40068 4", "method push: 100 0 198", "nested: 1 431964")
 
 $SingleSource = Join-Path $BuildDirectory "together_single.kth"
 $SingleProgram = Join-Path $BuildDirectory "together_single.exe"
@@ -118,7 +118,7 @@ Invoke-KithCase "methods"  -Expected @("add: 1.0 3.0 3.162", "scaled: 2.0 4.0 4.
                                        "show: [1, 2] Vec(x=1.000000000, y=2.500000000)",
                                        'Pet(name="Tom", kind=1, tricks=[])',
                                        'Node(value=1, children=[Node(value=2, children=[]), Node(value=3, children=[Node(value=4',
-                                       "equal: 1 1 1 1 0")
+                                       "equal: 1 1 1 1 0", "named: Milou 10 Bird hello x!")
 Invoke-KithCase "formats"  -Expected @("decimals: [3.14] [3] [3] [-0.00] [3.141590]",
                                        "width: [   3.142] [3.1     ] [  3.14   ] [   -42] [-42   ]",
                                        "groups: [1,234,567] [-1,234,567] [999] [1,234,567.89]",

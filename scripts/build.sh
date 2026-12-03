@@ -73,6 +73,11 @@ else
 fi
 rm -f "$runtime_ir"
 
+if [ -n "${KITH_NO_PATH_INSTALL:-}" ]; then
+    echo "KITH_NO_PATH_INSTALL is set: not linking kith into ~/.local/bin and not changing your shell setup"
+    exit 0
+fi
+
 bin_dir="$HOME/.local/bin"
 mkdir -p "$bin_dir"
 if [ -e "$bin_dir/kith" ] && [ ! -L "$bin_dir/kith" ]; then
@@ -91,10 +96,12 @@ case ":$PATH:" in
             *) rc="$HOME/.bashrc" ;;
         esac
         line='export PATH="$HOME/.local/bin:$PATH"'
-        if ! grep -qxF "$line" "$rc" 2>/dev/null; then
+        if grep -qxF "$line" "$rc" 2>/dev/null; then
+            echo "$bin_dir is already added to your PATH in $rc"
+        else
             printf '\n%s\n' "$line" >>"$rc"
+            echo "added $bin_dir to your PATH in $rc (set KITH_NO_PATH_INSTALL=1 to skip this)"
         fi
-        echo "added $bin_dir to your PATH in $rc"
         echo "open a new terminal (or run: source $rc), then type kith in any folder"
         ;;
 esac

@@ -18,6 +18,8 @@ const char* const kPart = "_kith_part";
 
 constexpr std::int64_t kWaitingLoop = 1;
 constexpr std::int64_t kLightLoop = 2;
+constexpr std::int64_t kWorkerShift = 256;
+constexpr std::int64_t kMostWorkers = 4096;
 
 StmtPtr releaseText(ExprPtr text) {
     const SourcePos pos = text->pos;
@@ -182,8 +184,9 @@ StmtPtr addMissing(const std::string& name, const Type& type, const Expr& key, E
 
 class TogetherLowering {
 public:
-    TogetherLowering(Program& program, Diagnostics& diagnostics)
-        : program_(program), diagnostics_(diagnostics), effects_(program) {}
+    TogetherLowering(Program& program, Diagnostics& diagnostics, bool noteSerialLoops)
+        : program_(program), diagnostics_(diagnostics), effects_(program),
+          noteSerialLoops_(noteSerialLoops) {}
 
     void lowerProgram() {
         for (auto& function : program_.functions) lowerStatements(function, function.body);
@@ -412,6 +415,65 @@ private:
         return result;
     }
 
+    static std::string serialReason(const LoopPlan& plan) {
+        std::string reasons;
+        const auto add = [&](const std::string& text) {
+            if (reasons.find(text) == std::string::npos)
+                reasons += (reasons.empty() ? "" : "; ") + text;
+        };
+        for (const Overlap& overlap : plan.overlaps) {
+            switch (overlap.kind) {
+                case Overlap::Kind::Same:
+                    add("'" + overlap.first + "' and '" + overlap.second +
+                        "' are the same list or map");
+                    break;
+                case Overlap::Kind::Holds:
+                    add("'" + overlap.second + "' is a value inside '" + overlap.first + "'");
+                    break;
+                case Overlap::Kind::Repeats:
+                    add("'" + overlap.first + "' holds the same value for two keys");
+                    break;
+                case Overlap::Kind::RowHolds:
+                    add("'" + overlap.second + "' is a row of '" + overlap.first + "'");
+                    break;
+                case Overlap::Kind::RowShares:
+                    add("'" + overlap.second + "' shares a row with '" + overlap.first + "'");
+                    break;
+                case Overlap::Kind::RowRepeats:
+                    add("a row of '" + overlap.first + "' appears more than once");
+                    break;
+            }
+        }
+        return reasons;
+    }
+
+    static ExprPtr loopFlags(const LoopPlan& plan, const SourcePos& pos) {
+        ExprPtr wanted = callWith("string.parse_int", ValueType::Integer, pos,
+            callWith("env.get", ValueType::String, pos, stringLiteral("KITH_WORKERS", pos)));
+        wanted = callWith("math.max", ValueType::Integer, pos, integer(0, pos), std::move(wanted));
+        wanted = callWith("math.min", ValueType::Integer, pos, integer(kMostWorkers, pos),
+                          std::move(wanted));
+        return binary("+", integer((plan.waits ? kWaitingLoop : 0) +
+                                   (plan.light ? kLightLoop : 0), pos),
+                      binary("*", std::move(wanted), integer(kWorkerShift, pos),
+                             ValueType::Integer),
+                      ValueType::Integer);
+    }
+
+    static ExprPtr stringLiteral(const std::string& text, const SourcePos& pos) {
+        ExprPtr message = typed(Expr::Kind::String, ValueType::String, pos);
+        message->stringParts.push_back({text, nullptr, pos});
+        return message;
+    }
+
+    StmtPtr serialNote(const LoopPlan& plan, const SourcePos& pos) const {
+        const std::string text = "note: the together loop at " + pos.file + ":" +
+            std::to_string(pos.line) + " runs serially: " + serialReason(plan);
+        ExprPtr message = typed(Expr::Kind::String, ValueType::String, pos);
+        message->stringParts.push_back({text, nullptr, pos});
+        return evaluate(callWith("output.error", ValueType::Integer, pos, std::move(message)));
+    }
+
     std::vector<StmtPtr> normalLoop(const Stmt& loop, const LoopPlan& plan,
                                     const std::string& limit) const {
         std::vector<StmtPtr> body = cloneStatements(loop.body);
@@ -419,6 +481,7 @@ private:
             const_cast<Stmt&>(statement).together = false;
         });
         std::vector<StmtPtr> result;
+        if (noteSerialLoops_) result.push_back(serialNote(plan, loop.pos));
         result.push_back(countedLoop(plan.counter, counter(plan.counter, loop.pos),
                                      counter(limit, loop.pos), std::move(body)));
         return result;
@@ -600,8 +663,7 @@ private:
         values.push_back(counter(plan.counter, pos));
         values.push_back(counter(limit, pos));
         values.push_back(integer(part.size(), pos));
-        values.push_back(integer((plan.waits ? kWaitingLoop : 0) +
-                                 (plan.light ? kLightLoop : 0), pos));
+        values.push_back(loopFlags(plan, pos));
         for (const auto& captured : plan.captured)
             values.push_back(variable(captured, variableType(function, captured), pos));
         for (const auto& map : plan.maps)
@@ -642,12 +704,13 @@ private:
     Program& program_;
     Diagnostics& diagnostics_;
     EffectTable effects_;
+    bool noteSerialLoops_ = false;
     std::deque<Function> tasks_;
     int nextLoop_ = 0;
 };
 }
 
-void lowerTogetherLoops(Program& program, Diagnostics& diagnostics) {
-    TogetherLowering(program, diagnostics).lowerProgram();
+void lowerTogetherLoops(Program& program, Diagnostics& diagnostics, bool noteSerialLoops) {
+    TogetherLowering(program, diagnostics, noteSerialLoops).lowerProgram();
 }
 }

@@ -458,6 +458,29 @@ Work is handed out in small pieces, so one slow round does not hold up the
 rest. Loops that are too small to gain anything run without extra workers.
 A `together` loop inside another one uses the worker it is already on.
 
+Set the environment variable `KITH_WORKERS` when you run the program to
+choose the number of workers for every `together` loop, for example
+`KITH_WORKERS=4 ./program`. `KITH_WORKERS=1` runs all loops serially, a larger
+number than the cores is allowed (up to 4096), and a value that is not a
+positive number is ignored. The result does not depend on it.
+
+### Seeing why a loop runs serially
+
+A loop runs serially, with the same result, when the lists it fills share
+data, such as `array(height, row)` where every row is the same list, or when
+another variable it reads is one of the rows. Kith checks this when the loop
+starts. To see it, build with `--warn-together` (or set `KITH_WARN_TOGETHER=1`
+when building):
+
+~~~
+kith --build program.kth -out program --warn-together
+note: the together loop at program.kth:5 runs serially: a row of 'grid' appears more than once
+~~~
+
+The note goes to standard error each time such a loop starts. Without the
+option the program has no extra checks or output. Loops that are small, nested
+or on a machine with one core also run serially; those are not reported.
+
 ### What may differ
 
 - **Decimal sums** can differ from a normal loop in the last digits, because
@@ -592,8 +615,9 @@ last = array.pop(nums)
 `array.push(a, value)` adds `value` to the end of `a` and returns `a`. An
 empty `[]` takes the kind of the first value added to it. `array.pop(a)`
 removes and returns the last item; popping an empty array yields `0` (`""`
-for text). Check `.length` before popping from a list of lists, maps or
-structs. `array.concat(a, b)` adds every item of `b` to `a` and returns `a`.
+for text), without any error. Check `.length` before popping, above all from
+a list of lists, maps or structs. `array.pop(a, position)` removes the item at
+any position, so `pop(a, 0)` takes the first one. `array.concat(a, b)` adds every item of `b` to `a` and returns `a`.
 
 ### Sorting, searching and changing lists
 
@@ -623,8 +647,8 @@ matters for equal items, and those are the same for numbers and text. Long
 lists of whole numbers or decimals are sorted with a radix sort, which takes
 time in proportion to the length instead of comparing items again and again. A wrong position for `insert` or
 `pop(a, position)` stops the program with the file and line, like `a[i]`.
-Removed items are not freed automatically yet; see
-[Automatic freeing](#automatic-freeing).
+An item taken with `pop` is freed automatically when the list is a local
+variable that owns all its items; see [Automatic freeing](#automatic-freeing).
 
 ### Methods on lists, text and maps
 
@@ -1057,9 +1081,11 @@ UTF-8 strings. Failures return an empty string or `0` rather than aborting.
 Standard output is buffered, the same way C's stdio buffers it: when stdout
 is a console or terminal every completed line appears immediately, and when
 it is redirected to a file or pipe the output is written in 64 KiB blocks.
-The buffer is flushed before `output.error`, `input.line`, `sys.exec` and
-`sleep`, and when the program exits — normally or through `sys.exit` — so
-prompts and interleaved stderr stay in order.
+The buffer is flushed before `output.error`, `input.line`, `os.run`,
+`os.output`, `sys.exec`, `sleep` and the calls that may wait for the network
+(`net.accept`, `net.recv`, `net.connect` and `net.resolve`), and when the
+program exits — normally or through `sys.exit` — so prompts, interleaved
+stderr and "listening on port ..." lines appear before the program waits.
 
 `output.write(value)` prints without the trailing newline, so one line can be
 built from several parts — `output.write("sum: ")` followed by
@@ -1143,7 +1169,7 @@ repeat 100000 {
 time.stop()
 ~~~
 
-Supported timer unit selectors are `0_ms`, `0_s`, and `0_ns`. The `time.stop()` output includes the selected unit and a newline. Millisecond and second values are rounded to two fractional digits, and nanoseconds are printed as an integer.
+Supported timer unit selectors are `0_ms`, `0_s`, and `0_ns`. The `time.stop()` output starts with `elapsed: `, then the value, the selected unit and a newline. Millisecond and second values are rounded to two fractional digits, and nanoseconds are printed as an integer.
 
 For lower-level measurements, `time.nanos()` and `time.micros()` return monotonic timestamps scaled to nanoseconds and microseconds. `time.ticks()` reads raw Windows performance-counter ticks and `time.frequency()` returns ticks per second. Convert differences after measuring so timestamp conversion is not part of the timed section. `time.now()` returns wall-clock milliseconds since the Unix epoch, handy for backend timestamps and log lines. `time.date()` and `time.clock()` format the same wall clock for humans as `YYYY-MM-DD` and `HH:MM:SS`.
 
@@ -1176,9 +1202,8 @@ e = 0xFF00FF00                // raw packed value, no call
 
 All of these produce the same integer type. Prefer a raw `0xAARRGGBB`
 literal or a constant `color(...)` call when the value never changes; both are
-plain integers after packing. On this machine, one million `color(r, g, b)`
-packs measured about 4 ns each (`examples/draw_bench.kth`) — packing stays on
-the integer ALU, never on the heap.
+plain integers after packing. Packing a color stays on the integer ALU and
+never touches the heap.
 
 ### Circle and line
 
@@ -1677,13 +1702,28 @@ output.line("{total}")
 ~~~
 
 This also works for data inside other data, such as lists of lists and
-trees, and in `together` loops. When Kith is not sure that a value is no
-longer needed, it keeps the value until the program ends. This includes:
+trees, and in `together` loops. An item that is replaced, removed or taken
+out, as with `names[i] = x`, `pet.name = x`, `m[key] = x`, `m.remove(key)`
+or `list.pop()`, is freed too, together with the text key of a removed map
+entry:
+
+~~~kith
+names = ["a", "b", "c"]
+seen = {}
+for i = 0 to 1000000 {
+    names[i % 3] = "item {i}"
+    seen["visit {i}"] = i
+    seen.remove("visit {i}")
+}
+~~~
+
+When Kith is not sure that a value is no longer needed, it keeps the value
+until the program ends. This includes:
 
 - top-level variables that functions use;
-- items that are replaced or removed, such as with `list[0] = x`,
-  `pet.name = x`, `array.pop` or `m.remove(key)`, and the text keys of
-  removed entries;
+- replaced, removed or taken items when the list, map or struct is not a
+  local variable that owns all its items, or when another name may still
+  refer to the old item;
 - values that may be stored in more than one place.
 
 Use `free` to release such a value as soon as you are done with it.

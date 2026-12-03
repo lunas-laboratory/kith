@@ -29,7 +29,9 @@ bool buildExecutable(const std::string& irText, const std::string& runtimePath,
     start = std::chrono::steady_clock::now();
     std::ifstream runtimeFile(runtimePath, std::ios::binary);
     if (!runtimeFile) {
-        error = "native backend: the Kith runtime was not found at " + runtimePath;
+        error = "error: the Kith runtime was not found at " + runtimePath +
+                "\n        help: run the build script (scripts/build.sh or scripts/build.ps1) to build it next to the kith "
+                "program, or use --backend llvm.";
         return false;
     }
     const std::vector<std::uint8_t> runtime((std::istreambuf_iterator<char>(runtimeFile)),

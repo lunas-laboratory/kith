@@ -227,7 +227,7 @@ std::string MasmEmitter::emit(const Program& program) {
            << "kith_timer_unit dq 1\n"
            << "kith_timer_scale_ms dq 0408F400000000000h\n"
            << "kith_timer_scale_100 dq 04059000000000000h\n"
-           << "kith_timer_prefix db \"Laufzeit: \", 0\n"
+           << "kith_timer_prefix db \"elapsed: \", 0\n"
            << "kith_zero db \"0\", 0\n"
            << "kith_empty_string db 0\n"
            << "kith_shell_open db \"cmd.exe /d /s /c \", 34, 0\n"
@@ -2480,7 +2480,9 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                       << "    call kith_sys_exec\n";
             } else if (expression.text == "net.resolve") {
                 emitExpression(function, *expression.arguments.front(), depth);
-                code_ << "    mov rcx, rax\n"
+                code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n"
+                      << "    call kith_out_flush\n"
+                      << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
                       << "    call kith_net_resolve\n";
             } else if (expression.text == "net.connect" ||
                        expression.text == "net.send" ||
@@ -2490,6 +2492,11 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitExpression(function, *expression.arguments[1], depth + 2);
                 if (expression.arguments[1]->type == ValueType::Float)
                     code_ << "    cvttsd2si rax, xmm0\n";
+                if (expression.text == "net.connect")
+                    code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth + 1) << "], rax\n"
+                          << "    call kith_out_flush\n"
+                          << "    mov rax, qword ptr [rbp-" << tempOffset(function, depth + 1)
+                          << "]\n";
                 code_ << "    mov rdx, rax\n"
                       << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
                       << "    call " << (expression.text == "net.connect" ? "kith_net_connect"
@@ -2503,6 +2510,10 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
                 emitExpression(function, *expression.arguments.front(), depth);
                 if (expression.arguments.front()->type == ValueType::Float)
                     code_ << "    cvttsd2si rax, xmm0\n";
+                if (expression.text == "net.recv" || expression.text == "net.accept")
+                    code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n"
+                          << "    call kith_out_flush\n"
+                          << "    mov rax, qword ptr [rbp-" << tempOffset(function, depth) << "]\n";
                 code_ << "    mov rcx, rax\n"
                       << "    call "
                       << (expression.text == "net.recv" ? "kith_net_recv"

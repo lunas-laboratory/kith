@@ -75,7 +75,7 @@ run_case memory "write: 1111" "read: 77 5 4464 44 77" "floats: 1 1.500000000 1 2
 run_case passing "first: ada linus" "sum: 3.500000000" "point: 42 210" "labels: n0-n1-n2"
 run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3" \
     "maps: 996 997 999001 1000002 668 <2581" "one list: 601 1 135450" "grid: 10206 65 5 40068 4" \
-    "method push: 100 0 198"
+    "method push: 100 0 198" "nested: 1 431964"
 
 single="$out/together_single.kth"
 sed 's/ together {/ {/' "$root/tests/cases/together.kth" >"$single"
@@ -107,7 +107,7 @@ run_case methods "add: 1.0 3.0 3.162" "scaled: 2.0 4.0 4.472" "half: 0.5 1.0 1.1
     "score bob: 7" "cells: 00=1 01=2 10=3 11=4" "text: a+b+c 2 kith 3" \
     "show: [1, 2] Vec(x=1.000000000, y=2.500000000)" 'Pet(name="Tom", kind=1, tricks=[])' \
     'Node(value=1, children=[Node(value=2, children=[]), Node(value=3, children=[Node(value=4' \
-    "equal: 1 1 1 1 0"
+    "equal: 1 1 1 1 0" "named: Milou 10 Bird hello x!"
 run_case formats "decimals: [3.14] [3] [3] [-0.00] [3.141590]" \
     "width: [   3.142] [3.1     ] [  3.14   ] [   -42] [-42   ]" \
     "groups: [1,234,567] [-1,234,567] [999] [1,234,567.89]" \
@@ -245,6 +245,148 @@ check_diagnostic K129 'func f(a, b = 1) {\n    return a + b\n}\nx = f(1, c = 2)\
 check_diagnostic K131 'func f(a = 1, b) {\n    return a + b\n}\nx = f(1, 2)\n'
 check_diagnostic K272 'struct P {\n    x\n}\np = P(1)\nx = p.size()\n'
 check_diagnostic K273 'x = 5.5\noutput.line("{x:x}")\n'
+
+check_serial_note() {
+    local source="$out/serial.kth"
+    printf 'row = array(50)\ngrid = array(50, row)\nfor y = 0 to 50 together {\n    for x = 0 to 50 {\n        grid[y][x] = y + x\n    }\n}\noutput.line(grid[3][4])\n' >"$source"
+    if ! ./kith --build "$source" -out "$out/serial" --force >"$out/serial.log" 2>&1 ||
+        [ "$("$out/serial" 2>&1)" != "53" ]; then
+        echo "[FAIL] serial loop result"
+        failures=$((failures + 1))
+        return
+    fi
+    ./kith --build "$source" -out "$out/serial" --force --warn-together >"$out/serial.log" 2>&1
+    local noted
+    noted="$("$out/serial" 2>&1)"
+    if grep -qF "runs serially: a row of 'grid' appears more than once" <<<"$noted" &&
+        grep -qxF "53" <<<"$noted"; then
+        echo "[PASS] serial note"
+    else
+        echo "[FAIL] serial note"
+        echo "$noted"
+        failures=$((failures + 1))
+    fi
+}
+
+check_missing_clang() {
+    local source="$out/hello_clang.kth"
+    printf 'output.line("hi")\n' >"$source"
+    local message
+    message="$(PATH=/nonexistent ./kith --build "$source" -out "$out/hello_clang" --force --backend llvm 2>&1 || true)"
+    if grep -qF "clang is required for the LLVM backend" <<<"$message"; then
+        echo "[PASS] missing clang"
+    else
+        echo "[FAIL] missing clang"
+        echo "$message"
+        failures=$((failures + 1))
+    fi
+}
+
+check_flush_before_accept() {
+    local source="$out/flush.kth"
+    printf 'server = net.listen(38457)\noutput.line("listening")\nclient = net.accept(server)\noutput.line("accepted")\n' >"$source"
+    if ! ./kith --build "$source" -out "$out/flush" --force >"$out/flush.log" 2>&1; then
+        echo "[FAIL] flush before accept (compile)"
+        cat "$out/flush.log"
+        failures=$((failures + 1))
+        return
+    fi
+    local seen
+    seen="$(timeout 2 "$out/flush" 2>&1 || true)"
+    if [ "$seen" = "listening" ]; then
+        echo "[PASS] flush before accept"
+    else
+        echo "[FAIL] flush before accept: got '$seen'"
+        failures=$((failures + 1))
+    fi
+}
+
+check_worker_count() {
+    local source="$out/workers.kth"
+    cat >"$source" <<'KITH'
+func work(n) {
+    s = 0
+    for k = 0 to 2000 {
+        s += (n * k) % 7
+    }
+    return s
+}
+total = 0
+sum = 0.0
+for i = 0 to 600 together {
+    total += work(i)
+    sum += 1.0 / float(i + 1)
+}
+rolls = array(600)
+for i = 0 to 600 together {
+    rolls[i] = rand.int(0, 1000000)
+}
+mix = 0
+for i = 0 to 600 {
+    mix = (mix * 31 + rolls[i]) % 1000000007
+}
+output.line("total {total} sum {sum:.15} random {mix}")
+KITH
+    if ! ./kith --build "$source" -out "$out/workers" --force >"$out/workers.log" 2>&1; then
+        echo "[FAIL] KITH_WORKERS (compile)"
+        cat "$out/workers.log"
+        failures=$((failures + 1))
+        return
+    fi
+    local wanted
+    wanted="$(KITH_WORKERS=1 "$out/workers" 2>&1)"
+    local count
+    for count in "" 2 3 64 100000 abc -5; do
+        local got
+        got="$(KITH_WORKERS=$count "$out/workers" 2>&1)"
+        if [ "$got" != "$wanted" ] || [ -z "$got" ]; then
+            echo "[FAIL] KITH_WORKERS=$count: got '$got', want '$wanted'"
+            failures=$((failures + 1))
+            return
+        fi
+    done
+    echo "[PASS] KITH_WORKERS"
+}
+
+check_incremental_build() {
+    local dir="$out/incremental"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    printf 'func value() {\n    return 1\n}\n' >"$dir/part.kth"
+    printf '#use "./part.kth"\noutput.line(value())\n' >"$dir/main.kth"
+    ./kith --build "$dir/main.kth" -out "$dir/main" >"$dir/log" 2>&1
+    local again
+    again="$(./kith --build "$dir/main.kth" -out "$dir/main" 2>&1)"
+    if ! grep -q "up-to-date" <<<"$again"; then
+        echo "[FAIL] incremental build (unchanged program was rebuilt)"
+        failures=$((failures + 1))
+        return
+    fi
+    sleep 0.01
+    printf 'func value() {\n    return 2\n}\n' >"$dir/part.kth"
+    ./kith --build "$dir/main.kth" -out "$dir/main" >"$dir/log" 2>&1
+    if [ "$("$dir/main")" != "2" ]; then
+        echo "[FAIL] incremental build (changed #use file was not rebuilt)"
+        failures=$((failures + 1))
+        return
+    fi
+    touch -d '2001-01-01' "$dir/part.kth"
+    printf 'func value() {\n    return 3\n}\n' >"$dir/part.kth"
+    touch -d '2001-01-01' "$dir/part.kth"
+    ./kith --build "$dir/main.kth" -out "$dir/main" >"$dir/log" 2>&1
+    if [ "$("$dir/main")" != "3" ]; then
+        echo "[FAIL] incremental build (older timestamp hid a change)"
+        failures=$((failures + 1))
+        return
+    fi
+    echo "[PASS] incremental build"
+}
+
+check_serial_note
+check_missing_clang
+check_worker_count
+check_incremental_build
+check_flush_before_accept
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures case(s) failed" >&2
