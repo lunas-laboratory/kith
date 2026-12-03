@@ -388,6 +388,7 @@ kith_together_note_done:
     ret
 kith_together_note ENDP
 
+)ASM" R"ASM(
 kith_await_turn PROC
     push rbx
     sub rsp, 30h
