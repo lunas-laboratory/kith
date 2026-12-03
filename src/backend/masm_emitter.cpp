@@ -171,6 +171,9 @@ std::string MasmEmitter::emit(const Program& program) {
            << "kith_index_text_a db \": error: list position \", 0\n"
            << "kith_index_text_b db \" is outside the list of length \", 0\n"
            << "kith_index_text_c db 10, 0\n"
+           << "kith_char_index_text_a db \": error: text position \", 0\n"
+           << "kith_char_index_text_b db \" is outside the text of length \", 0\n"
+           << "kith_char_index_text_c db 10, 0\n"
            << "kith_divide_text db \": error: division by zero\", 10, 0\n";
     result << workerData() << data_.str();
     for (const auto& function : program.functions) {
@@ -1251,6 +1254,82 @@ kith_index_fail PROC
     int 3
 kith_index_fail ENDP
 
+kith_char_index_fail PROC
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 20h
+    mov rbx, rdx
+    mov rsi, r8
+    call lstrlenA
+    mov rdi, rax
+    mov rcx, rbx
+    call kith_string_from_int
+    mov rbx, rax
+    mov rcx, rdi
+    call kith_string_from_int
+    mov rdi, rax
+    mov rcx, rsi
+    lea rdx, kith_char_index_text_a
+    call kith_string_concat
+    mov rcx, rax
+    mov rdx, rbx
+    call kith_string_concat
+    mov rcx, rax
+    lea rdx, kith_char_index_text_b
+    call kith_string_concat
+    mov rcx, rax
+    mov rdx, rdi
+    call kith_string_concat
+    mov rcx, rax
+    lea rdx, kith_char_index_text_c
+    call kith_string_concat
+    mov rcx, rax
+    call kith_fail
+    int 3
+kith_char_index_fail ENDP
+
+kith_char_at PROC
+    push rbx
+    push rsi
+    push rdi
+    sub rsp, 20h
+    mov rbx, rcx
+    mov rsi, rdx
+    mov rdi, r8
+    call lstrlenA
+    cmp rsi, rax
+    jae kith_char_at_bad
+    mov rcx, 2
+    call kith_alloc
+    test rax, rax
+    jz kith_char_at_bad2
+    movzx r10d, byte ptr [rbx+rsi]
+    mov byte ptr [rax], r10b
+    mov byte ptr [rax+1], 0
+    add rsp, 20h
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+kith_char_at_bad:
+    mov rcx, rbx
+    mov rdx, rsi
+    mov r8, rdi
+    add rsp, 20h
+    pop rdi
+    pop rsi
+    pop rbx
+    jmp kith_char_index_fail
+kith_char_at_bad2:
+    xor eax, eax
+    add rsp, 20h
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+kith_char_at ENDP
+
 )ASM" R"ASM(
 kith_array_reserve PROC
     push rbx
@@ -2186,6 +2265,18 @@ void MasmEmitter::emitExpression(const Function& function, const Expr& expressio
             break;
         }
         case Expr::Kind::Index: {
+            if (expression.left->type == ValueType::String) {
+                emitExpression(function, *expression.left, depth + 2);
+                code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
+                emitExpression(function, *expression.right, depth + 2);
+                if (expression.right->type == ValueType::Float)
+                    code_ << "    cvttsd2si rax, xmm0\n";
+                code_ << "    mov rdx, rax\n"
+                      << "    mov rcx, qword ptr [rbp-" << tempOffset(function, depth) << "]\n"
+                      << "    lea r8, " << addString(placeName(expression.pos)) << "\n"
+                      << "    call kith_char_at\n";
+                break;
+            }
             emitExpression(function, *expression.left, depth + 2);
             code_ << "    mov qword ptr [rbp-" << tempOffset(function, depth) << "], rax\n";
             emitExpression(function, *expression.right, depth + 2);

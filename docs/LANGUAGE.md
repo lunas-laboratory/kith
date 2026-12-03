@@ -1036,6 +1036,22 @@ words = string.split(text, " ")
 again = string.join(words, " ")
 ~~~
 
+`text[i]` reads one byte of `text` as its own one-character string, the
+same way `nums[i]` reads one item of a list, and `for letter in text`
+walks every byte in order:
+
+~~~kith
+word = "cat"
+first = word[0]            // "c"
+for letter in word {
+    output.write(letter)
+}
+~~~
+
+A position outside the text stops the program with the file and line, like
+`nums[i]` (K250). `text[i] = x` is rejected (K274); build a new text instead,
+for example with `string.slice` and `string.concat`, or `"{a}{b}{c}"`.
+
 | Call | Result |
 |------|--------|
 | `text.length` / `string.length(text)` | byte length as an integer |
