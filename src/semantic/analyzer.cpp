@@ -1718,7 +1718,8 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                     expression.text + " requires numeric operands.",
                     "Use integer or float conditions; zero is false, non-zero is true.");
         } else if (comparison && left == ValueType::String && right == ValueType::String) {
-            return;
+        } else if ((expression.text == "==" || expression.text == "!=") && isContainer(left.kind) &&
+                   sameShape(left, right)) {
         } else if ((left == ValueType::String || right == ValueType::String) ||
             (left == ValueType::Struct || right == ValueType::Struct) ||
             (left == ValueType::Array || right == ValueType::Array) ||

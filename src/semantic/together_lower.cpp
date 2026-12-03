@@ -192,9 +192,27 @@ public:
     }
 
 private:
+    static void assignGrowth(std::vector<StmtPtr>& statements) {
+        for (auto& statement : statements) {
+            Expr* call = statement->expression.get();
+            const bool grows = statement->kind == Stmt::Kind::Expression && call &&
+                call->kind == Expr::Kind::Call && call->arguments.size() == 2 &&
+                (call->text == "array.push" || call->text == "array.concat") &&
+                call->arguments[0]->kind == Expr::Kind::Name;
+            if (grows) {
+                statement->kind = Stmt::Kind::Assign;
+                statement->name = call->arguments[0]->text;
+            }
+            for (auto& branch : statement->branches) assignGrowth(branch.body);
+            assignGrowth(statement->elseBody);
+            assignGrowth(statement->body);
+        }
+    }
+
     void lowerStatements(Function& function, std::vector<StmtPtr>& statements) {
         for (auto& statement : statements) {
             if (statement->kind == Stmt::Kind::For && statement->together) {
+                assignGrowth(statement->body);
                 LoopPlan plan;
                 LoopPlanner planner(program_, effects_, diagnostics_, function, *statement);
                 if (planner.plan(plan)) statement = lowerLoop(function, *statement, plan);

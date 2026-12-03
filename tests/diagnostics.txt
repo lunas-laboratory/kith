@@ -1027,3 +1027,13 @@ struct P {
 }
 p = P(1)
 output.line("{p.m()}")
+
+=== K206
+func f() {
+    if name == "x" {
+        return 1
+    }
+    name = "y"
+    return 0
+}
+output.line(f())
