@@ -1,0 +1,5 @@
+total = 0
+for n = 1 to 1000000000 together {
+    total += n
+}
+output.line("total: {total}")
