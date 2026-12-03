@@ -1,10 +1,23 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
     double x, y, vx, vy;
 } Body;
+
+static void print_trimmed(double value) {
+    char text[64];
+    snprintf(text, sizeof text, "%.9f", value);
+    char* dot = strchr(text, '.');
+    char* end = text + strlen(text) - 1;
+    while (end > dot + 1 && *end == '0') {
+        *end = '\0';
+        --end;
+    }
+    printf("%s", text);
+}
 
 int main(void) {
     Body* b = malloc(sizeof *b);
@@ -14,6 +27,10 @@ int main(void) {
         b->y = b->y + b->vy * 0.001;
         b->vy = b->vy - 0.0000001;
     }
-    printf("pos: %.9f %.9f\n", b->x, b->y);
+    printf("pos: ");
+    print_trimmed(b->x);
+    printf(" ");
+    print_trimmed(b->y);
+    printf("\n");
     return 0;
 }
