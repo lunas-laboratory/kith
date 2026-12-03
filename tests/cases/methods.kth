@@ -131,3 +131,7 @@ output.line(pets[1])
 output.line(tree)
 same = Vec(1.0, 2.5) == Vec(1.0, 2.5)
 output.line("equal: {same} {[1, 2] == [1, 2]} {[[1], [2]] != [[1], [3]]} {{"a": 1, "b": 2} == {"b": 2, "a": 1}} {pets[0] == pets[1]}")
+fixed LIMIT = 4
+named = Pet(name = "Milou", kind = Kind.Bird)
+capped = Vec(x = 1.0, y = 2.0).scaled(by = 0.5)
+output.line("named: {named.name} {named.kind} {Kind.name(named.kind)} {greet("x", times = LIMIT - 3)}")

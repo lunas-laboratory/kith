@@ -24,10 +24,46 @@ code generator and linker (`--backend native`, the Linux default) in a few
 milliseconds. Without that file, or with `--backend llvm`, clang builds each
 program instead.
 
+The script links `kith` into `~/.local/bin` and, when that folder is not on your
+`PATH`, adds it to `~/.bashrc` or `~/.zshrc`. Set `KITH_NO_PATH_INSTALL=1` to
+skip both and leave your shell setup alone.
+
+Without clang there is no `kith-runtime-linux.o`, and `--backend llvm` stops with
+`clang is required for the LLVM backend but was not found`. Install clang and
+run `./scripts/build.sh` again. `--backend native` without the runtime object
+stops with a message that names the missing file.
+
 On Windows, `scripts\build.ps1` does the same with the clang from Visual
 Studio's LLVM tools (or `C:\Program Files\LLVM`) and writes
 `kith-runtime-windows.obj`. Without clang, Windows programs are built with the
 MASM backend.
+
+## Command line
+
+| Command | What it does |
+|---------|--------------|
+| `kith --build file.kth -out program` | builds a program (`--out` works too) |
+| `kith run file.kth [arguments...]` | builds into a temporary folder, runs the program with the arguments, removes it, and exits with the program's exit code |
+| `kith --check file.kth` | checks the program and reports errors without building |
+| `kith --version`, `kith --help` | version and short help |
+
+Options for `--build`:
+
+| Option | Meaning |
+|--------|---------|
+| `--backend native\|llvm\|masm` | native is the default when `kith-runtime-linux.o` (Windows: `kith-runtime-windows.obj`) sits next to `kith`; `llvm` needs clang; `masm` is Windows only |
+| `--opt-level O2\|O3` | optimization level (default `O2`) |
+| `--emit-ir` | keeps the LLVM IR (`--backend llvm`) |
+| `--emit-asm` | keeps the MASM file (`--backend masm`) |
+| `--force` | rebuilds even when nothing changed |
+| `--warn-together` | the program prints a note to standard error when a `together` loop runs serially because its data is shared (also `KITH_WARN_TOGETHER=1`) |
+| `--quiet` | hides the progress lines (used by `kith run`) |
+
+`--emit-runtime file.ll` writes the runtime as LLVM IR; `build.sh` uses it to make
+`kith-runtime-linux.o`. At run time, `KITH_WORKERS=n` sets the number of workers
+for `together` loops (see the language reference).
+
+Kith runs on Windows x64 and Linux x64. There is no macOS version.
 
 ## Tests
 
@@ -102,6 +138,9 @@ $env:KITH_TARGET = "posix"
 
 ## Incremental builds
 
-A `.kithmeta` file next to the output records the compiler mtime, backend,
-optimization level and every loaded source file. A build is skipped when
-all of those are unchanged. `--force` always rebuilds.
+A `.kithmeta` file next to the output records the modification time of the
+compiler and of the runtime object, the backend, the optimization level, and
+the modification time of every loaded source file, including the files named
+with `#use`. A build is skipped only when all of those are exactly the same,
+so a file restored with an older timestamp also triggers a rebuild. File
+contents are not hashed. `--force` and `--warn-together` always rebuild.

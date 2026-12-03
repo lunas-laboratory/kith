@@ -1858,6 +1858,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
             if (name == "net.resolve") {
                 Value host = castValue(emitExpression(*expression.arguments.front()), ValueType::String);
                 const std::string result = newValue();
+                body_ << "  call void @kith_out_flush()\n";
                 body_ << "  " << result << " = call ptr @kith_net_resolve(ptr " << host.operand
                       << ")\n";
                 return {result, ValueType::String};
@@ -1869,6 +1870,8 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 const std::string helper = name == "net.recv" ? "@kith_net_recv"
                     : name == "net.close" ? "@kith_net_close"
                     : name == "net.listen" ? "@kith_net_listen_or_stop" : "@kith_net_accept";
+                if (name == "net.recv" || name == "net.accept")
+                    body_ << "  call void @kith_out_flush()\n";
                 if (name == "net.recv")
                     body_ << "  " << result << " = call ptr " << helper << "(i64 " << first.operand
                           << ")\n";
@@ -1881,6 +1884,7 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 Value host = castValue(emitExpression(*expression.arguments[0]), ValueType::String);
                 Value port = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
                 const std::string result = newValue();
+                body_ << "  call void @kith_out_flush()\n";
                 body_ << "  " << result << " = call i64 @kith_net_connect(ptr "
                       << host.operand << ", i64 " << port.operand << ")\n";
                 return {result, ValueType::Integer};
@@ -5223,7 +5227,7 @@ entry:
   %elapsed = sub i64 %now, %start
   %frequency = call i64 @kith_time_frequency()
   %unit = load i64, ptr @kith_timer_unit, align 8
-  call void @kith_print(ptr getelementptr inbounds ([11 x i8], ptr @kith_timer_prefix, i64 0, i64 0))
+  call void @kith_print(ptr getelementptr inbounds ([10 x i8], ptr @kith_timer_prefix, i64 0, i64 0))
   switch i64 %unit, label %milliseconds [
     i64 2, label %seconds
     i64 3, label %nanoseconds
@@ -7148,7 +7152,7 @@ zero:
 @kith_minus = private unnamed_addr constant [2 x i8] c"\2D\00", align 1
 @kith_decimal = private unnamed_addr constant [2 x i8] c"\2E\00", align 1
 @kith_zero = private unnamed_addr constant [2 x i8] c"0\00", align 1
-@kith_timer_prefix = private unnamed_addr constant [11 x i8] c"Laufzeit: \00", align 1
+@kith_timer_prefix = private unnamed_addr constant [10 x i8] c"elapsed: \00", align 1
 )LLVM";
 }
 

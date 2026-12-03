@@ -34,7 +34,7 @@
 
 namespace fs = std::filesystem;
 
-static bool spawnTool(const fs::path& executable, const std::vector<std::string>& arguments) {
+static int spawnProcess(const fs::path& executable, const std::vector<std::string>& arguments) {
 #if defined(_WIN32)
     std::vector<std::string> storage;
     storage.reserve(arguments.size() + 1);
@@ -53,7 +53,7 @@ static bool spawnTool(const fs::path& executable, const std::vector<std::string>
     nativeArguments.reserve(storage.size() + 1);
     for (const auto& argument : storage) nativeArguments.push_back(argument.c_str());
     nativeArguments.push_back(nullptr);
-    return _spawnv(_P_WAIT, executable.string().c_str(), nativeArguments.data()) == 0;
+    return static_cast<int>(_spawnv(_P_WAIT, executable.string().c_str(), nativeArguments.data()));
 #else
     std::vector<std::string> storage;
     storage.push_back(executable.string());
@@ -63,15 +63,20 @@ static bool spawnTool(const fs::path& executable, const std::vector<std::string>
     for (auto& argument : storage) nativeArguments.push_back(argument.data());
     nativeArguments.push_back(nullptr);
     const pid_t child = fork();
-    if (child < 0) return false;
+    if (child < 0) return -1;
     if (child == 0) {
         execvp(nativeArguments[0], nativeArguments.data());
         _exit(127);
     }
     int status = 0;
-    if (waitpid(child, &status, 0) < 0) return false;
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (waitpid(child, &status, 0) < 0) return -1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
 #endif
+}
+
+static bool spawnTool(const fs::path& executable, const std::vector<std::string>& arguments) {
+    return spawnProcess(executable, arguments) == 0;
 }
 
 static fs::path compilerExecutable(const char* argv0) {
@@ -86,6 +91,17 @@ static fs::path compilerExecutable(const char* argv0) {
     return fs::absolute(fs::u8path(argv0));
 }
 
+static std::string runtimeObjectTicks(const char* argv0) {
+#if defined(_WIN32)
+    const char* name = "kith-runtime-windows.obj";
+#else
+    const char* name = "kith-runtime-linux.o";
+#endif
+    std::error_code error;
+    const auto time = fs::last_write_time(compilerExecutable(argv0).parent_path() / name, error);
+    return error ? std::string("0") : std::to_string(time.time_since_epoch().count());
+}
+
 static void writeBuildMetadata(const char* argv0, const fs::path& outputPath,
                                const std::string& backend, const std::string& optimizationLevel,
                                const std::vector<std::string>& loadedFiles) {
@@ -98,6 +114,7 @@ static void writeBuildMetadata(const char* argv0, const fs::path& outputPath,
     std::ofstream metadataFile(metadataPath, std::ios::binary | std::ios::trunc);
     metadataFile << backend << '\n' << optimizationLevel << '\n'
                  << compilerTime.time_since_epoch().count() << '\n'
+                 << runtimeObjectTicks(argv0) << '\n'
                  << loadedFiles.size() << '\n';
     for (const auto& loaded : loadedFiles) {
         std::error_code sourceCacheError;
@@ -319,12 +336,38 @@ static bool runNativeToolchain(const fs::path& assembly, const fs::path& output,
 #endif
 }
 
+#if !defined(_WIN32)
+static bool existsOnPath(const std::string& name) {
+    const char* path = std::getenv("PATH");
+    if (!path) return false;
+    const std::string search = path;
+    std::size_t start = 0;
+    while (start <= search.size()) {
+        std::size_t end = search.find(':', start);
+        if (end == std::string::npos) end = search.size();
+        const fs::path candidate = fs::path(search.substr(start, end - start)) / name;
+        std::error_code error;
+        if (fs::is_regular_file(candidate, error) && access(candidate.c_str(), X_OK) == 0)
+            return true;
+        start = end + 1;
+    }
+    return false;
+}
+#endif
+
 static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
                              const fs::path& tempDirectory, const fs::path& vcvars,
                              const std::string& optimizationLevel,
                              const fs::path& retainedOptimizedIr) {
 #if !defined(_WIN32)
     (void)vcvars;
+    if (!existsOnPath("clang")) {
+        std::cerr << "[KITH] error: clang is required for the LLVM backend but was not found.\n"
+                  << "        help: install clang, or run ./scripts/build.sh with clang installed "
+                     "so that Kith can use its own code generator (kith-runtime-linux.o next to "
+                     "the kith program).\n";
+        return false;
+    }
     const std::string optimizationFlag = "-" + optimizationLevel;
     fs::path compileIr = irInput;
     if (!retainedOptimizedIr.empty()) {
@@ -339,7 +382,11 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
                              compileIr.string(), "-o", object.string()}))
         return false;
     if (!spawnTool("clang", {"-o", output.string(), object.string(), "-lm", "-pthread"})) return false;
-    return fs::exists(output);
+    if (!fs::exists(output)) {
+        std::cerr << "[KITH] error: clang did not produce " << output.string() << ".\n";
+        return false;
+    }
+    return true;
 #else
     const fs::path vsRoot = vcvars.parent_path().parent_path()
         .parent_path().parent_path();
@@ -502,8 +549,46 @@ static bool runLlvmToolchain(const fs::path& irInput, const fs::path& output,
 #endif
 }
 
+static int runSource(int argc, char** argv) {
+    const fs::path source = fs::u8path(argv[2]);
+    if (!fs::exists(source) || !fs::is_regular_file(source)) {
+        std::cerr << "[KITH] error: source file not found: " << fs::absolute(source).string()
+                  << "\n        help: check the path and make sure the file exists.\n";
+        return 2;
+    }
+    std::error_code error;
+    const fs::path directory = fs::temp_directory_path() / ("kith_run_" + std::to_string(
+#if defined(_WIN32)
+        ::_getpid()
+#else
+        ::getpid()
+#endif
+        ));
+    fs::create_directories(directory, error);
+#if defined(_WIN32)
+    const fs::path program = directory / "program.exe";
+#else
+    const fs::path program = directory / "program";
+#endif
+    const int built = spawnProcess(compilerExecutable(argv[0]),
+        {"--build", source.string(), "-out", program.string(), "--force", "--quiet"});
+    int result = built == 0 ? 0 : 1;
+    if (built == 0) {
+        std::vector<std::string> arguments;
+        for (int i = 3; i < argc; ++i) arguments.push_back(argv[i]);
+        result = spawnProcess(program, arguments);
+        if (result < 0) {
+            std::cerr << "[KITH] error: could not start the built program.\n";
+            result = 1;
+        }
+    }
+    fs::remove_all(directory, error);
+    return result;
+}
+
 int main(int argc, char** argv) {
     const auto start = std::chrono::steady_clock::now();
+    if (argc >= 3 && std::string(argv[1]) == "run") return runSource(argc, argv);
     if (argc == 2 && (std::string(argv[1]) == "--version" ||
                       std::string(argv[1]) == "-v")) {
         std::cout << "Kith compiler 0.1.0-alpha (native x64, Windows + Linux)\n";
@@ -513,10 +598,21 @@ int main(int argc, char** argv) {
                       std::string(argv[1]) == "-h")) {
         std::cout << "Kith - a native compiler for the Kith language\n\n"
                   << "Usage:\n"
-                  << "  kith --build <file.kth> -out <program.exe> [--backend masm|llvm] [--opt-level O2|O3]\n"
-                  << "             [--emit-asm | --emit-ir] [--force]\n"
+                  << "  kith --build <file.kth> -out <program> [--backend native|llvm|masm]\n"
+                  << "             [--opt-level O2|O3] [--emit-asm | --emit-ir] [--force]\n"
+                  << "             [--warn-together]\n"
+                  << "  kith run <file.kth> [arguments...]\n"
                   << "  kith --check <file.kth>\n"
-                  << "  kith --version\n";
+                  << "  kith --version\n\n"
+                  << "run builds the program in a temporary folder, starts it with the arguments\n"
+                  << "and removes it afterwards; the exit code is the program's.\n"
+                  << "-out names the program (--out works too). --quiet hides the progress lines.\n"
+                  << "--force rebuilds even when nothing changed. Backends: native (default when\n"
+                  << "kith-runtime-*.o/.obj sits next to kith), llvm (needs clang) and masm\n"
+                  << "(Windows only).\n"
+                  << "--warn-together makes the program print a note to standard error when a\n"
+                  << "together loop runs serially because its lists or maps share data\n"
+                  << "(same as KITH_WARN_TOGETHER=1 when building).\n";
         return 0;
     }
 
@@ -525,6 +621,8 @@ int main(int argc, char** argv) {
     bool keepAssembly = false;
     bool keepLlvmIr = false;
     bool forceBuild = false;
+    bool warnTogether = false;
+    if (const char* warn = std::getenv("KITH_WARN_TOGETHER")) warnTogether = warn[0] != 0 && std::string(warn) != "0";
 #if defined(_WIN32)
     std::string backend = "masm";
 #else
@@ -572,19 +670,23 @@ int main(int argc, char** argv) {
             keepLlvmIr = true;
         } else if (argument == "--backend") {
             if (i + 1 >= argc) {
-                std::cerr << "[KITH] --backend requires masm or llvm.\\n";
+                std::cerr << "[KITH] --backend requires native, llvm or masm.\n";
                 return 2;
             }
             backend = argv[++i];
             backendChosen = true;
         } else if (argument == "--opt-level") {
             if (i + 1 >= argc) {
-                std::cerr << "[KITH] --opt-level requires O2 or O3.\\n";
+                std::cerr << "[KITH] --opt-level requires O2 or O3.\n";
                 return 2;
             }
             optimizationLevel = argv[++i];
         } else if (argument == "--force") {
             forceBuild = true;
+        } else if (argument == "--warn-together") {
+            warnTogether = true;
+        } else if (argument == "--quiet") {
+            std::cout.rdbuf(nullptr);
         } else {
             std::cerr << "[KITH] unknown argument: " << argument << "\n"
                       << "        Use kith --help to see supported commands.\n";
@@ -645,17 +747,19 @@ int main(int argc, char** argv) {
         const fs::path compilerPath = compilerExecutable(argv[0]);
         fs::path metadataPath = outputPath;
         metadataPath += ".kithmeta";
-        if (!forceBuild && !keepAssembly && !keepLlvmIr &&
+        if (!forceBuild && !warnTogether && !keepAssembly && !keepLlvmIr &&
             fs::exists(outputPath) && fs::exists(compilerPath) &&
             fs::exists(metadataPath)) {
             std::ifstream metadataFile(metadataPath, std::ios::binary);
             std::string metaBackend;
             std::string metaOpt;
             std::string metaCompilerTicks;
+            std::string metaRuntimeTicks;
             std::string metaCountText;
             if (std::getline(metadataFile, metaBackend) &&
                 std::getline(metadataFile, metaOpt) &&
                 std::getline(metadataFile, metaCompilerTicks) &&
+                std::getline(metadataFile, metaRuntimeTicks) &&
                 std::getline(metadataFile, metaCountText) &&
                 metaBackend == backend && metaOpt == optimizationLevel) {
                 std::error_code outputTimeError, compilerTimeError;
@@ -663,7 +767,8 @@ int main(int argc, char** argv) {
                 const auto compilerTime = fs::last_write_time(compilerPath, compilerTimeError);
                 const auto compilerTicks = std::to_string(compilerTime.time_since_epoch().count());
                 bool fresh = !outputTimeError && !compilerTimeError &&
-                    outputTime >= compilerTime && metaCompilerTicks == compilerTicks;
+                    outputTime >= compilerTime && metaCompilerTicks == compilerTicks &&
+                    metaRuntimeTicks == runtimeObjectTicks(argv[0]);
                 std::size_t metaCount = 0;
                 try { metaCount = static_cast<std::size_t>(std::stoull(metaCountText)); }
                 catch (...) { fresh = false; }
@@ -710,7 +815,7 @@ int main(int argc, char** argv) {
     kith::Analyzer analyzer(diagnostics);
     analyzer.analyze(program);
     kith::checkFreedUses(program, diagnostics);
-    if (!diagnostics.hasErrors()) kith::lowerTogetherLoops(program, diagnostics);
+    if (!diagnostics.hasErrors()) kith::lowerTogetherLoops(program, diagnostics, warnTogether);
     if (diagnostics.hasErrors()) {
         printDiagnostics(diagnostics, sources, absoluteSource);
         std::cerr << "[KITH] compilation stopped: " << diagnostics.all().size()

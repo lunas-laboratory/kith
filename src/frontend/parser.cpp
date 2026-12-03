@@ -872,7 +872,9 @@ void Parser::rejectTogether() {
     if (!matchTogether()) return;
     diagnostics_.error(pos, "K125",
         "together needs a loop whose number of rounds is known before it starts.",
-        "Use for item in list together, for i = 0 to n together, or repeat n together.");
+        "Use for item in list together, for i = 0 to n together, or repeat n together. "
+        "For a while or C-style loop, count the rounds first, or use a counted loop and skip "
+        "rounds with continue.");
 }
 
 StmtPtr Parser::makeCountedLoop(const std::string& counter, ExprPtr limit, SourcePos pos) const {

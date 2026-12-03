@@ -123,7 +123,8 @@ void LoopPlanner::checkJumps(const std::vector<StmtPtr>& statements, int depth) 
         if (statement->kind == Stmt::Kind::Break && depth == 0)
             fail(statement->pos, "K261",
                  "break cannot stop a together loop, because later rounds may already be running.",
-                 "Use continue to skip one round, or remove together.");
+                 "Use continue to skip one round, or remove together. To stop early, run the loop "
+                 "without together, or test each round's condition with an if and continue.");
         if (statement->kind == Stmt::Kind::Continue && depth == 0) skipsRounds_ = true;
         const bool loops = statement->kind == Stmt::Kind::For ||
             statement->kind == Stmt::Kind::While || statement->kind == Stmt::Kind::Repeat;
@@ -476,7 +477,8 @@ void LoopPlanner::checkContentChanges() {
                  "Several rounds would change " + described(change.container) + " at the same time.",
                  "Each round may only change its own slot, such as list[i] = value or "
                  "grid[i][x] = value with the loop's counter i. To collect results, write "
-                 "list = array.push(list, value).");
+                 "list = array.push(list, value). For a list of lists of lists, build the "
+                 "inner lists inside the round and store them with cubes[i] = layer.");
         }
     }
     for (const auto& list : slotLists_) checkSlotAccess(list);

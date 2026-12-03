@@ -4,5 +4,5 @@
 #include "../frontend/ast.hpp"
 
 namespace kith {
-void lowerTogetherLoops(Program& program, Diagnostics& diagnostics);
+void lowerTogetherLoops(Program& program, Diagnostics& diagnostics, bool noteSerialLoops = false);
 }

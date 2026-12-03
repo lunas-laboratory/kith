@@ -606,6 +606,17 @@ kith_together_divide:
     test r14d, r14d
     jnz kith_together_serial
 kith_together_workers:
+    mov r13, rbx
+    shr r13, 8
+    jz kith_together_default
+    cmp r13, 2
+    jb kith_together_serial
+    test bl, 1
+    jnz kith_together_share
+    test r14d, r14d
+    jnz kith_together_share
+    jmp kith_together_measure
+kith_together_default:
     mov r13d, 256
     test bl, 1
     jnz kith_together_share
@@ -620,6 +631,7 @@ kith_together_known:
     jb kith_together_serial
     test r14d, r14d
     jnz kith_together_share
+kith_together_measure:
     mov rcx, qword ptr [rsp+58h]
     xor edx, edx
     call kith_chunk_seed
