@@ -35,6 +35,7 @@ struct OwnedVariable {
 struct ReleasePlan {
     std::map<std::string, OwnedVariable> variables;
     std::map<const Stmt*, Release> assignments;
+    std::map<const Stmt*, Release> replaced;
     std::map<const Stmt*, bool> takesOwnership;
     std::map<const Expr*, Release> temporaries;
     std::map<const Stmt*, NameSet> moves;
@@ -85,6 +86,8 @@ private:
     Release depth(const std::string& name, const Stmt* statement, const Expr* kept,
                   const NameSet& live) const;
     void chooseReleases();
+    Release replacedItem(const Stmt& statement) const;
+    bool changesNothing(const Expr& expression) const;
     const NameSet& liveAfter(const Stmt* statement) const;
     const NameSet& liveDuring(const Stmt* statement) const;
 

@@ -714,7 +714,8 @@ void Analyzer::guessArguments(Function& function, Expr& call) {
     if (call.text == "map.new") {
         for (std::size_t i = 1; i < arguments.size(); i += 2)
             guessFromUse(function, *arguments[i], call.type.elementType());
-    } else if (call.text.rfind("map.", 0) == 0 && call.text != "map.has") {
+    } else if (call.text.rfind("map.", 0) == 0 &&
+               (call.text != "map.has" || guess_ == Guess::Lengths)) {
         guessFromUse(function, *arguments[0], mapType());
     } else if (call.text.size() > 1 && call.text[0] == '.') {
         guessFromUse(function, *arguments[0], methodOwner(call.text.substr(1)));

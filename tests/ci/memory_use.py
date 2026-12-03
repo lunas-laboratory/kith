@@ -46,6 +46,17 @@ PROGRAMS = {
                          'n += m["k3"].length'),
     "map counting": ("", 1000000, 'counts["w{i % 5}"] = counts.get("w{i % 5}", 0) + 1'),
     "trees": (NODE, 4000, "n += total(build(7))"),
+    "replaced items": ('names = ["a", "b", "c"]\n', 2000000,
+                       'names[i % 3] = "item {i}"\nn += names[0].length'),
+    "replaced fields": ('struct Pet {\n    name\n    tags\n}\n\npet = Pet("rex", [])\n',
+                        1000000, 'pet.name = "rex {i}"\npet.tags = [i, i]\n'
+                                 "n += pet.name.length"),
+    "nested items": ('grid = [["a"], ["b"]]\n', 2000000,
+                     'grid[i % 2][0] = "cell {i}"\nn += grid[0][0].length'),
+    "replaced map values": ('labels = {"a": "b"}\n', 2000000,
+                            'labels["k{i % 4}"] = "value {i}"\nn += labels.length'),
+    "removed entries": ("", 2000000, 'counts["key {i}"] = i\ncounts.remove("key {i}")'),
+    "taken items": ("", 2000000, 'stack = ["a {i}", "b {i}"]\nn += stack.pop().length'),
     "together": ("", 2000000, 's = string.upper("item {i}")\nn += s.length'),
 }
 

@@ -70,6 +70,9 @@ bool makesNewValue(const Program& program, const Expr& expression) {
     if (isProducer(name) || name == "array" || name == "array.slice" || name == "map.new" ||
         name == "map.keys" || name == "map.values" || isStruct(program, name))
         return true;
+    if (name == "array.pop")
+        return !expression.arguments.empty() &&
+            expression.arguments.front()->kind == Expr::Kind::Name;
     for (const auto& function : program.functions)
         if (function.name == name) return !isSyntheticName(name);
     return false;
@@ -335,6 +338,12 @@ Ownership ReleasePlanner::ownershipOfCall(const Expr& call) {
     }
     if (call.text == "compiler.black_box" && arguments.size() == 1)
         return ownership(*arguments[0]);
+    if (call.text == "array.pop" && !arguments.empty() &&
+        arguments[0]->kind == Expr::Kind::Name) {
+        const OwnedVariable* list = find(arguments[0]->text);
+        if (list && list->owns && list->contents && list->always) return {true, true};
+        return {};
+    }
     if ((call.text == "array.sort" || call.text == "array.reverse") && arguments.size() == 1)
         return ownership(*arguments[0]);
     if (call.text == "array.insert" && arguments.size() == 3) {
@@ -403,6 +412,128 @@ Release ReleasePlanner::depth(const std::string& name, const Stmt* statement, co
     return deep ? Release::Deep : Release::Shallow;
 }
 
+namespace {
+bool plainIndex(const Expr& expression) {
+    switch (expression.kind) {
+        case Expr::Kind::Integer:
+        case Expr::Kind::Name:
+            return true;
+        case Expr::Kind::String:
+            for (const auto& part : expression.stringParts)
+                if (part.expression) return false;
+            return true;
+        case Expr::Kind::Unary:
+            return plainIndex(*expression.left);
+        case Expr::Kind::Binary:
+            return plainIndex(*expression.left) && plainIndex(*expression.right);
+        default:
+            return false;
+    }
+}
+}
+
+namespace {
+bool plainPart(const Expr& expression) {
+    if (plainIndex(expression)) return true;
+    if (expression.kind == Expr::Kind::Member) return plainPart(*expression.left);
+    if (expression.kind == Expr::Kind::Call && expression.text == "_kith.keep" &&
+        expression.arguments.size() == 2)
+        return plainPart(*expression.arguments[1]);
+    static const NameSet formatting = {"_kith.format", "_kith.fresh", "_kith.view", "float",
+                                       "int", "_kith_fmt_number", "_kith_fmt_text"};
+    if (expression.kind != Expr::Kind::Call || !formatting.count(expression.text)) return false;
+    for (const auto& argument : expression.arguments)
+        if (!plainPart(*argument)) return false;
+    return true;
+}
+
+bool plainKey(const Expr& expression) {
+    if (plainIndex(expression)) return true;
+    if (expression.kind != Expr::Kind::Call || expression.text != "_kith.keep" ||
+        expression.arguments.size() != 2 ||
+        expression.arguments[1]->kind != Expr::Kind::String)
+        return false;
+    for (const auto& part : expression.arguments[1]->stringParts)
+        if (part.expression && !plainPart(*part.expression)) return false;
+    return true;
+}
+}
+
+namespace {
+const Expr* pathRoot(const Expr& place) {
+    const Expr* at = &place;
+    while (at->kind == Expr::Kind::Member ||
+           (at->kind == Expr::Kind::Index && at->left->type != ValueType::Map &&
+            plainIndex(*at->right)))
+        at = at->left.get();
+    return at->kind == Expr::Kind::Name ? at : nullptr;
+}
+}
+
+bool ReleasePlanner::changesNothing(const Expr& expression) const {
+    static const NameSet changing = {
+        "array.push", "array.pop", "array.insert", "array.sort", "array.reverse",
+        "array.concat", "map.remove", "free", "write", "memory.free", "_kith.free"
+    };
+    bool calm = true;
+    visitExpressions(expression, [&](const Expr& part) {
+        if (part.kind != Expr::Kind::Call) return;
+        const Effects* callee = effects_.effects(part.text);
+        if (changing.count(part.text) ||
+            (callee && (callee->changes.any() || callee->stores.any() ||
+                        callee->receives.any() || !callee->writesGlobals.empty())))
+            calm = false;
+    });
+    return calm;
+}
+
+Release ReleasePlanner::replacedItem(const Stmt& statement) const {
+    const Expr* target = statement.target.get();
+    const Expr* value = statement.expression.get();
+    const bool removes = !target && statement.kind == Stmt::Kind::Expression && value &&
+        value->kind == Expr::Kind::Call && value->text == "map.remove" &&
+        value->arguments.size() == 2;
+    if (removes) {
+        target = value->arguments[0].get();
+        if (target->kind != Expr::Kind::Name || !plainKey(*value->arguments[1]) ||
+            (!livesInMemory(target->type.elementType()) &&
+             target->type.keyType() != ValueType::String))
+            return Release::None;
+        value = nullptr;
+    } else {
+        const bool slot = target && target->kind == Expr::Kind::Index;
+        if (!target || (!slot && target->kind != Expr::Kind::Member) || !target->left ||
+            !livesInMemory(target->type) ||
+            (slot && !(target->left->type == ValueType::Map ? plainKey(*target->right)
+                                                            : plainIndex(*target->right))))
+            return Release::None;
+        target = pathRoot(*target->left);
+        if (!target) return Release::None;
+    }
+    const auto found = plan_.variables.find(target->text);
+    if (found == plan_.variables.end()) return Release::None;
+    const OwnedVariable& owner = found->second;
+    if (!owner.released() || !owner.contents || !owner.always) return Release::None;
+    if (value && !changesNothing(*value)) return Release::None;
+    Roots held = value ? effects_.reachOf(scope_, *value).all() : Roots();
+    if (held.test(owner.inside) || held.meets(owner.values) || held.meets(movedRoots_))
+        return Release::None;
+    NameSet live = liveDuring(&statement);
+    const NameSet& after = liveAfter(&statement);
+    live.insert(after.begin(), after.end());
+    for (const auto& other : live) {
+        if (other == target->text) continue;
+        const auto reach = scope_.names.find(other);
+        if (reach == scope_.names.end()) continue;
+        held = reach->second.all();
+        const auto variable = plan_.variables.find(other);
+        if (variable != plan_.variables.end()) held.reset(variable->second.own);
+        if (held.test(owner.inside) || held.meets(owner.values) || held.meets(movedRoots_))
+            return Release::None;
+    }
+    return Release::Deep;
+}
+
 void ReleasePlanner::chooseReleases() {
     movedRoots_ = {};
     for (const auto& [statement, names] : plan_.moves) {
@@ -414,6 +545,11 @@ void ReleasePlanner::chooseReleases() {
     }
     for (const Stmt* statement : statements_) {
         const auto moved = plan_.moves.find(statement);
+        if ((statement->target || statement->kind == Stmt::Kind::Expression) &&
+            !clauses_.count(statement)) {
+            const Release item = replacedItem(*statement);
+            if (item != Release::None) plan_.replaced[statement] = item;
+        }
         if (isPlainAssign(*statement) && find(statement->name) && !clauses_.count(statement) &&
             !growsItself(statement->name, *statement->expression) &&
             (moved == plan_.moves.end() || !moved->second.count(statement->name)))

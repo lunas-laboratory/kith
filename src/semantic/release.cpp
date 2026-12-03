@@ -307,9 +307,24 @@ private:
             addVariable(function_, old, owned(name).type);
             result.push_back(assign(old, read(name, pos)));
         }
+        const auto item = plan_.replaced.find(key);
+        const std::string oldItem = "_kith_old_item_" + std::to_string(items_);
+        Type itemType;
+        if (item != plan_.replaced.end()) {
+            ++items_;
+            ExprPtr old = takeOldItem(*statement, result);
+            if (old) {
+                itemType = old->type;
+                addVariable(function_, oldItem, itemType);
+                result.push_back(assign(oldItem, std::move(old)));
+            }
+        }
         finishExpressions(*statement);
         result.push_back(std::move(statement));
         addRelease(result, name, old, depth, pos);
+        if (item != plan_.replaced.end() && livesInMemory(itemType))
+            result.push_back(releases_.release(variable(oldItem, itemType, pos), itemType,
+                                               item->second));
         const auto taken = plan_.takesOwnership.find(key);
         if (taken != plan_.takesOwnership.end() && owned(name).needsFlag()) {
             addVariable(function_, ownedFlag(name), ValueType::Integer);
@@ -319,6 +334,35 @@ private:
         if (moved == plan_.moves.end()) return;
         for (const auto& source : moved->second)
             if (source != name) result.push_back(assign(source, integer(0, pos)));
+    }
+
+    ExprPtr takeOldItem(Stmt& statement, std::vector<StmtPtr>& result) {
+        const bool removes = !statement.target;
+        Expr& place = removes ? *statement.expression : *statement.target;
+        const Expr& map = removes ? *place.arguments[0] : *place.left;
+        if (!removes && map.type != ValueType::Map) return cloneExpr(place);
+        ExprPtr& key = removes ? place.arguments[1] : place.right;
+        const Type valueType = map.type.elementType();
+        if (removes && map.type.keyType() == ValueType::String)
+            statement.expression->text = "map.drop";
+        if (key->kind == Expr::Kind::Call && key->text == "_kith.keep") {
+            const std::string name = key->arguments[0]->text;
+            const Type type = key->type;
+            const SourcePos pos = key->pos;
+            ExprPtr kept = std::move(key);
+            key = variable(name, type, pos);
+            if (owned(name).released() && !owned(name).needsFlag()) {
+                finishTemporaries(kept);
+                result.push_back(evaluate(std::move(kept)));
+            } else {
+                ExprPtr value = std::move(kept->arguments[1]);
+                finishTemporaries(value);
+                result.push_back(assign(name, std::move(value)));
+            }
+        }
+        if (!livesInMemory(valueType)) return nullptr;
+        return callWith("map.get", valueType, place.pos, cloneExpr(map), cloneExpr(*key),
+                        callWith("_kith.value", valueType, place.pos, integer(0, place.pos)));
     }
 
     static ExprPtr emptyValue(const Type& type, const SourcePos& pos) {
@@ -420,6 +464,7 @@ private:
     ReleaseFunctions& releases_;
     NameSet started_;
     int parts_ = 0;
+    int items_ = 0;
 };
 
 void returnLastValue(Function& function) {
