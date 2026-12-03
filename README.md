@@ -36,6 +36,9 @@ kith --build hello.kth -out hello
 linker. `--backend llvm` hands the program to clang instead, and
 `--backend masm` uses Microsoft's assembler on Windows.
 
+New to programming? Read [docs/START.md](docs/START.md) first; it teaches the
+small core of Kith in a few minutes.
+
 ## A taste
 
 ```kith
@@ -54,6 +57,10 @@ output.line("sum: {add(total, 5)}")
 Loops are `while`, `repeat n`, `for i = 0 to n`, `for x in array` and
 `for i, x in array`; `match` picks between values and ranges. `&&` and `||`
 both short-circuit.
+
+## Going further
+
+Once the core feels easy, Kith has more for bigger programs:
 
 ```kith
 enum Kind { Cat, Dog }

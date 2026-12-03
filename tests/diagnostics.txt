@@ -1037,3 +1037,13 @@ func f() {
     return 0
 }
 output.line(f())
+
+=== K101
+x = 5
+if x > 9 {
+    output.line("big")
+} else if x > 1 {
+    output.line("medium")
+} else {
+    output.line("small")
+}

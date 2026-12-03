@@ -207,8 +207,8 @@ Token Lexer::stringLiteral() {
     int depth = 0;
     while (peek() != '\0' && (peek() != '"' || depth > 0)) {
         if (peek() == '\n') {
-            diagnostics_.error(pos, "K003", "String literal cannot cross a physical line.",
-                               "Close the string on this line or use \\n for a newline.");
+            diagnostics_.error(pos, "K003", "Text in quotes cannot continue on the next line.",
+                               "Close the quote on this line, or write \\n inside the text for a new line.");
             break;
         }
         if (depth > 0) {
@@ -251,8 +251,8 @@ Token Lexer::stringLiteral() {
         raw.push_back(advance());
     }
     if (peek() == '"') advance();
-    else diagnostics_.error(pos, "K005", "Unterminated string literal.",
-                            "Add a closing double quote.");
+    else diagnostics_.error(pos, "K005", "The text is missing its closing quote.",
+                            "Add a \" at the end of the text.");
     return make(TokenKind::String, std::move(raw), pos);
 }
 

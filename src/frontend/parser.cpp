@@ -177,7 +177,7 @@ Program Parser::parse(bool allowEntry) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
                     "An enum declaration cannot follow top-level statements.",
-                    "Declare enums, structs and functions first and the top-level statements after them.");
+                    "Put your enums, structs and functions at the top of the file and the other statements below them.");
             ++current_;
             parseEnum(program);
             skipNewlines();
@@ -187,7 +187,7 @@ Program Parser::parse(bool allowEntry) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
                     "A struct declaration cannot follow top-level statements.",
-                    "Declare structs and functions first and the top-level statements after them, or wrap the statements in func main().");
+                    "Put your structs and functions at the top of the file and the other statements below them, or wrap the statements in func main().");
             program.structs.push_back(parseStruct(program.functions));
             skipNewlines();
             continue;
@@ -196,7 +196,7 @@ Program Parser::parse(bool allowEntry) {
             if (!topLevel.empty())
                 diagnostics_.error(peek().pos, "K112",
                     "A function declaration cannot follow top-level statements.",
-                    "Declare structs and functions first and the top-level statements after them, or wrap the statements in func main().");
+                    "Put your structs and functions at the top of the file and the other statements below them, or wrap the statements in func main().");
             Function function = parseFunction();
             if (!allowEntry && function.name == "main")
                 diagnostics_.error(function.pos, "K115",
@@ -273,8 +273,8 @@ ExprPtr Parser::parseExpressionOnly() {
     auto result = parseExpression();
     skipNewlines();
     if (!check(TokenKind::End))
-        diagnostics_.error(peek().pos, "K104", "Unexpected token after interpolation expression.",
-                           "Keep the text inside braces to a single expression.");
+        diagnostics_.error(peek().pos, "K104", "Only one value fits inside { } in text.",
+                           "Write one value, such as {name} or {price * 2}.");
     return result;
 }
 
@@ -654,7 +654,13 @@ StmtPtr Parser::parseIf() {
 
     while (true) {
         skipNewlines();
-        if (!match(TokenKind::Elif)) break;
+        if (check(TokenKind::Else) && peek(1).kind == TokenKind::If) {
+            diagnostics_.error(peek().pos, "K101", "Kith writes else if as elif.",
+                               "Write elif condition { ... } instead of else if condition { ... }.");
+            current_ += 2;
+        } else if (!match(TokenKind::Elif)) {
+            break;
+        }
         Branch branch;
         branch.condition = parseExpression();
         skipNewlines();
@@ -1146,8 +1152,8 @@ ExprPtr Parser::parsePrimary() {
         expression = parseExpression();
         consume(TokenKind::RightParen, "Expected ) after expression.");
     } else {
-        diagnostics_.error(peek().pos, "K105", "Expected an expression.",
-                           "A value can be a number, variable, function call, string, array, or arithmetic expression.");
+        diagnostics_.error(peek().pos, "K105", "A value is missing here.",
+                           "A value can be a number, a name, text in quotes, a list like [1, 2], a call like f(x), or a calculation like a + b.");
         expression = std::make_unique<Expr>();
         expression->kind = Expr::Kind::Integer;
         expression->pos = peek().pos;

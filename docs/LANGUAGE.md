@@ -1,5 +1,17 @@
 # Kith language reference — alpha
 
+## How to read this reference
+
+New here? Start with [START.md](START.md). The core of the language is
+[Functions](#functions), [Variables and constants](#variables-and-constants),
+[Control flow](#control-flow), [Expressions](#expressions), [Arrays](#arrays),
+[Maps](#maps), [Structs](#structs), [Strings](#strings) and
+[File and console input](#file-and-console-input). The rest is for when you
+need it: [default and named arguments](#default-values-and-named-arguments),
+[methods](#methods), [enums](#enums), [formatting](#formatting-values),
+[`together` loops](#together-loops), [multi-file programs](#multi-file-programs),
+[`match`](#match), [raw memory](#memory), and the `process` and `draw` modules.
+
 ## Comments
 
 ~~~kith

@@ -994,12 +994,12 @@ void Analyzer::checkListCall(const Expr& call) {
         ((call.text == "array.find" || call.text == "array.has") && arguments.size() == 2);
     if (adds && !fitsCell(list.element, arguments.back()->type))
         diagnostics_.error(call.pos, "K217",
-            "This value has a different type than the rest of the list.",
+            "This value is a different kind than the rest of the list.",
             "Keep every item of a list the same kind. A list cannot contain itself.");
     if (call.text == "array.concat" && arguments.size() == 2 &&
         arguments[1]->type == ValueType::Array && !sameContents(list, arguments[1]->type))
         diagnostics_.error(call.pos, "K217",
-            "These two lists hold different types of values.",
+            "These two lists hold different kinds of values.",
             "Join only lists with the same kind of items.");
 }
 
@@ -1028,8 +1028,8 @@ void Analyzer::checkImplicitReturn(const Function& function) {
     if (isContainer(type) && type.kind == function.returnType.kind &&
         !sameContents(function.returnType, type))
         diagnostics_.error(last.pos, "K220",
-            "Return value does not match this function's inferred return type.",
-            "Return a consistent value type from every return path.");
+            "This function returns different kinds of values.",
+            "Make every return give the same kind of value, such as always a number or always text.");
 }
 
 bool Analyzer::checkMapCall(const Expr& call) {
@@ -1655,13 +1655,13 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         if (expression.left->type != ValueType::Unknown &&
             expression.left->type != ValueType::Array)
             diagnostics_.error(expression.pos, "K250",
-                "Indexing requires an array.",
-                "Write nums[0], or create an array with [1, 2, 3] / array(n).");
+                "Only a list can be used with [ ] like this.",
+                "Write nums[0] for the first item, or make a list with [1, 2, 3].");
         if (expression.right->type != ValueType::Unknown &&
             expression.right->type != ValueType::Integer)
             diagnostics_.error(expression.pos, "K250",
-                "Array index must be an integer.",
-                "Write nums[i] with an integer index.");
+                "A list position must be a whole number.",
+                "Write nums[i] where i is a whole number, such as 0, 1 or 2.");
         return;
     }
     if (expression.kind == Expr::Kind::Member) {
@@ -1708,10 +1708,10 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
         if (isBitwiseOperator(expression.text)) {
             if (!bitwiseOperand(left) || !bitwiseOperand(right))
                 diagnostics_.error(expression.pos, "K251",
-                    "Bitwise operator " + expression.text + " requires integer operands.",
+                    "The operator " + expression.text + " works on whole numbers only.",
                     left == ValueType::Float || right == ValueType::Float
-                        ? "Convert with int(value) first; bit operations are not defined on floats."
-                        : "Use integers or addresses with & | ^ << >> >>>.");
+                        ? "Convert with int(value) first."
+                        : "Use whole numbers with & | ^ << >> >>>.");
         } else if (logical) {
             if ((left != ValueType::Unknown && !isNumber(left)) ||
                 (right != ValueType::Unknown && !isNumber(right)))
@@ -1726,12 +1726,12 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             (left == ValueType::Array || right == ValueType::Array) ||
             (left == ValueType::Map || right == ValueType::Map) ||
             ((left == ValueType::Pointer || right == ValueType::Pointer) && !pointerArithmetic && !comparison)) {
-            diagnostics_.error(expression.pos, "K219", "This operator is not defined for the operand types.",
-                               "Use numeric values for arithmetic; strings, arrays, structs and raw addresses are not general numbers.");
+            diagnostics_.error(expression.pos, "K219", "This operator does not work with these kinds of values.",
+                               "+ - * and / work on numbers. To join text, write it as \"{a}{b}\".");
         }
         if (expression.text == "%" && (left == ValueType::Float || right == ValueType::Float))
-            diagnostics_.error(expression.pos, "K222", "The remainder operator requires integer operands.",
-                               "Use integer values with % or use / for floating-point division.");
+            diagnostics_.error(expression.pos, "K222", "% works on whole numbers only.",
+                               "Use whole numbers with %, or convert first with int(x).");
     }
     if (expression.left) checkExpression(function, *expression.left, initialized);
     if (expression.right) checkExpression(function, *expression.right, initialized);
@@ -1753,7 +1753,7 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                             if (!fitsCell(statement->target->left->type.element,
                                           statement->expression->type))
                                 diagnostics_.error(statement->pos, "K217",
-                                    "Array element is assigned incompatible value types.",
+                                    "This item is a different kind than the rest of the list.",
                                     "Keep every item of this list the same kind.");
                         }
                     } else if (statement->target->kind != Expr::Kind::Member)
@@ -1813,8 +1813,8 @@ void Analyzer::checkStatements(Function& function, const std::vector<StmtPtr>& s
                 if (statement->expression) {
                     checkExpression(function, *statement->expression, initialized);
                     if (!fitsType(function.returnType, statement->expression->type))
-                        diagnostics_.error(statement->pos, "K220", "Return value does not match this function's inferred return type.",
-                                           "Return a consistent value type from every return path.");
+                        diagnostics_.error(statement->pos, "K220", "This function returns different kinds of values.",
+                                           "Make every return give the same kind of value, such as always a number or always text.");
                 }
                 break;
             case Stmt::Kind::Break:
