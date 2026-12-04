@@ -1,0 +1,32 @@
+{
+  "name": "kith-lang",
+  "displayName": "Kith",
+  "description": "Syntax highlighting for the Kith language (.kth files)",
+  "version": "0.1.0",
+  "publisher": "lunas-laboratory",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lunas-laboratory/kith"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kith",
+        "aliases": ["Kith", "kith"],
+        "extensions": [".kth"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kith",
+        "scopeName": "source.kith",
+        "path": "./syntaxes/kith.tmLanguage.json"
+      }
+    ]
+  }
+}

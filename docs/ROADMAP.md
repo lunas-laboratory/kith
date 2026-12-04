@@ -22,7 +22,9 @@
 
 ## Tooling
 
-- Editor diagnostics through a language server.
+- VS Code syntax highlighting exists (`editors/vscode`, a TextMate grammar).
+  Still missing: diagnostics, completion and go-to-definition, which need a
+  language server.
 - Formatter and release packaging.
 
 ## Performance
