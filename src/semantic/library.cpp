@@ -37,7 +37,7 @@ func _kith_list_room(list, needed) {
 func _kith_list_insert(list, at, value, place) {
     count = memory.read(list)
     if at < 0 || at > count {
-        _kith.fail(string.concat(place, ": error: cannot insert at list position {at} in a list of length {count}\n"))
+        _kith.fail(string.concat(place, ": error: cannot insert at list position {at} in a list of length {count}\n  help: Check the position against .length before inserting.\n"))
     }
     items = _kith_list_room(list, count + 1)
     i = count
@@ -53,7 +53,7 @@ func _kith_list_insert(list, at, value, place) {
 func _kith_list_take(list, at, place) {
     count = memory.read(list)
     if at < 0 || at >= count {
-        _kith.fail(string.concat(place, ": error: list position {at} is outside the list of length {count}\n"))
+        _kith.fail(string.concat(place, ": error: list position {at} is outside the list of length {count}\n  help: Check the position against .length before removing.\n"))
     }
     items = memory.read(list + 8)
     value = memory.read(items + at * 8)

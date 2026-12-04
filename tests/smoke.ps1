@@ -51,7 +51,8 @@ function Invoke-KithCase {
     Write-Host ("[PASS] " + $Case) -ForegroundColor Green
 }
 
-Invoke-KithCase "basics"   -Expected @("sum: 15", "double: 30", "tail: 42")
+Invoke-KithCase "basics"   -Expected @("sum: 15", "double: 30", "tail: 42", "deep: 500000500000")
+Invoke-KithCase "tailcall" -Expected @("sum: 500000500000", "swap: 2003", "half: 500000.0", "down: 7 -1", "squares: 385")
 Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
@@ -168,7 +169,7 @@ $ErrorActionPreference = "Continue"
 $DivideLog = & $DivideProgram 2>&1 | Out-String
 $DivideExit = $LASTEXITCODE
 $ErrorActionPreference = $PreviousPreference
-if ($DivideExit -eq 1 -and $DivideLog.Contains("divide.kth:2: error: division by zero") -and !$DivideLog.Contains("still running")) {
+if ($DivideExit -eq 1 -and $DivideLog.Contains("divide.kth:2:16: error: division by zero") -and !$DivideLog.Contains("still running")) {
     Write-Host "[PASS] division by zero stops" -ForegroundColor Green
 } else {
     Write-Host ("[FAIL] division by zero stops (exit " + $DivideExit + ")") -ForegroundColor Red

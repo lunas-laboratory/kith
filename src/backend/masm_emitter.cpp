@@ -170,11 +170,14 @@ std::string MasmEmitter::emit(const Program& program) {
     result << "kith_net_table dq 1024 dup(0)\n"
            << "kith_index_text_a db \": error: list position \", 0\n"
            << "kith_index_text_b db \" is outside the list of length \", 0\n"
-           << "kith_index_text_c db 10, 0\n"
+           << "kith_index_text_c db 10, \"  help: Check the position against .length before "
+              "using it.\", 10, 0\n"
            << "kith_char_index_text_a db \": error: text position \", 0\n"
            << "kith_char_index_text_b db \" is outside the text of length \", 0\n"
-           << "kith_char_index_text_c db 10, 0\n"
-           << "kith_divide_text db \": error: division by zero\", 10, 0\n";
+           << "kith_char_index_text_c db 10, \"  help: Check the position against .length "
+              "before using it.\", 10, 0\n"
+           << "kith_divide_text db \": error: division by zero\", 10, \"  help: Check the "
+              "divisor before dividing, such as if divisor != 0.\", 10, 0\n";
     result << workerData() << data_.str();
     for (const auto& function : program.functions) {
         if (!function.topLevel) continue;

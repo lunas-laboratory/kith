@@ -511,10 +511,12 @@ entry:
         << "  call void @kith_fail(ptr %text)\n"
         << "  unreachable\n"
         << "}\n\n"
-        << byteConstant("@kith_divide_text", ": error: division by zero\n")
+        << byteConstant("@kith_divide_text", ": error: division by zero\n"
+                        "  help: Check the divisor before dividing, such as if divisor != 0.\n")
         << byteConstant("@kith_index_text_a", ": error: list position ")
         << byteConstant("@kith_index_text_b", " is outside the list of length ")
-        << byteConstant("@kith_index_text_c", "\n")
+        << byteConstant("@kith_index_text_c", "\n"
+                        "  help: Check the position against .length before using it.\n")
         << "define internal void @kith_char_index_fail(ptr %place, i64 %index, i64 %length) "
            "cold noinline noreturn {\n"
         << "entry:\n"
@@ -530,7 +532,8 @@ entry:
         << "}\n\n"
         << byteConstant("@kith_char_index_text_a", ": error: text position ")
         << byteConstant("@kith_char_index_text_b", " is outside the text of length ")
-        << byteConstant("@kith_char_index_text_c", "\n")
+        << byteConstant("@kith_char_index_text_c", "\n"
+                        "  help: Check the position against .length before using it.\n")
         << "define internal void @kith_fail(ptr %text) {\n"
         << "entry:\n"
         << "  %context = call ptr @kith_worker_context()\n"
