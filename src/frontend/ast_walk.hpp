@@ -52,7 +52,8 @@ inline bool isPlainAssign(const Stmt& statement) {
 }
 
 inline std::string placeName(const SourcePos& pos) {
-    return std::filesystem::path(pos.file).filename().string() + ":" + std::to_string(pos.line);
+    return std::filesystem::path(pos.file).filename().string() + ":" + std::to_string(pos.line) +
+        ":" + std::to_string(pos.column);
 }
 
 inline bool isSyntheticName(const std::string& name) {

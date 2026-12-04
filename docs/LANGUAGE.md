@@ -38,6 +38,30 @@ registers, the rest go on the stack) and uses braces for its body. Use
 a non-main function is still returned implicitly. A semicolon may follow a
 function's closing brace.
 
+### Tail calls
+
+A `return` whose value is a direct call to the same function reuses the
+current frame on the default backend: the arguments are copied into the
+parameters and execution continues at the top of the function. A tail
+recursion can therefore run for millions of steps without growing the stack,
+just like a `for` loop.
+
+~~~kith
+func sum_to(n, acc) {
+    if n == 0 {
+        return acc
+    }
+    return sum_to(n - 1, acc + n)
+}
+
+output.line(sum_to(1000000, 0)) // 500000500000
+~~~
+
+The call has to be the whole return value. `return n + sum_to(n - 1)` uses the
+result, so it stays an ordinary call. The Windows assembler backend applies
+the same shortcut to calls with up to four arguments, and the LLVM backend
+leaves the decision to LLVM's optimizer.
+
 ### Default values and named arguments
 
 ~~~kith
@@ -543,10 +567,12 @@ bitwise operators bind tighter than comparisons, so `flags & 1 == 0` means
 Arithmetic uses signed 64-bit integers or IEEE-754 double-precision floating
 point. Integer arithmetic wraps on overflow (two's complement). Integer
 division rounds toward zero and `%` keeps the sign of the left side, as in C.
-Dividing a whole number by zero stops the program with the file and line:
+Dividing a whole number by zero stops the program with the file, line and
+column, and a help line, the same as a compile-time error:
 
 ~~~text
-game.kth:7: error: division by zero
+game.kth:7:15: error: division by zero
+  help: Check the divisor before dividing, such as if divisor != 0.
 ~~~
 
 The smallest integer divided by `-1` wraps to itself instead of crashing, and
@@ -620,10 +646,11 @@ for item in nums {
 
 `.length` is the number of elements. Positions start at 0. Every list
 position is checked: reading or writing a position that does not exist stops
-the program with the file and line, for example:
+the program with the file, line and column, for example:
 
 ~~~text
-game.kth:12: error: list position 5 is outside the list of length 3
+game.kth:12:19: error: list position 5 is outside the list of length 3
+  help: Check the position against .length before using it.
 ~~~
 
 A negative position is outside the list too. The check is a single compare
@@ -722,7 +749,7 @@ for word in ["tea", "cake", "tea"] {
 
 | Call | Result |
 |------|--------|
-| `ages["bob"]` | the value; a missing key stops the program and shows the file and line |
+| `ages["bob"]` | the value; a missing key stops the program and shows the file, line, column and key |
 | `ages["bob"] = 42` | adds or replaces a value |
 | `ages.get("zoe", 0)` | the value, or the second argument when the key is missing |
 | `ages.has("zoe")` | `1` when the key exists, else `0` |

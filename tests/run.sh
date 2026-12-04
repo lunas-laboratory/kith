@@ -45,7 +45,8 @@ run_case() {
     echo "[PASS] $name"
 }
 
-run_case basics "sum: 15" "double: 30" "tail: 42"
+run_case basics "sum: 15" "double: 30" "tail: 42" "deep: 500000500000"
+run_case tailcall "sum: 500000500000" "swap: 2003" "half: 500000.0" "down: 7 -1" "squares: 385"
 run_case control "n: 8" "total: 207" "either: 1"
 run_case loops "sum: 10" "odds: 5" "walk: 6"
 run_case arrays "first: 10" "second: 99" "filled0: 7" "walk: 139"
@@ -157,7 +158,7 @@ position_source="$out/position.kth"
 printf '%s\n' 'items = [1, 2, 3]' 'at = 5' 'output.line(items[at])' 'output.line("still running")' >"$position_source"
 if ./kith --build "$position_source" -out "$out/position" --force "${backend[@]}" >/dev/null 2>&1; then
     position_log="$("$out/position" 2>&1)" && position_exit=0 || position_exit=$?
-    if [ "$position_exit" -eq 1 ] && grep -qF "position.kth:3: error: list position 5 is outside the list of length 3" <<<"$position_log" &&
+    if [ "$position_exit" -eq 1 ] && grep -qF "position.kth:3:19: error: list position 5 is outside the list of length 3" <<<"$position_log" &&
         ! grep -qF "still running" <<<"$position_log"; then
         echo "[PASS] wrong list position stops"
     else
@@ -174,7 +175,7 @@ divide_source="$out/divide.kth"
 printf '%s\n' 'count = 0' 'output.line(10 / count)' 'output.line("still running")' >"$divide_source"
 if ./kith --build "$divide_source" -out "$out/divide" --force "${backend[@]}" >/dev/null 2>&1; then
     divide_log="$("$out/divide" 2>&1)" && divide_exit=0 || divide_exit=$?
-    if [ "$divide_exit" -eq 1 ] && grep -qF "divide.kth:2: error: division by zero" <<<"$divide_log" &&
+    if [ "$divide_exit" -eq 1 ] && grep -qF "divide.kth:2:16: error: division by zero" <<<"$divide_log" &&
         ! grep -qF "still running" <<<"$divide_log"; then
         echo "[PASS] division by zero stops"
     else
@@ -192,7 +193,7 @@ printf '%s\n' 'items = [1, 2]' 'items.insert(5, 3)' 'output.line("still running"
 if ./kith --build "$insert_source" -out "$out/insert" --force "${backend[@]}" >/dev/null 2>&1; then
     insert_log="$("$out/insert" 2>&1)" && insert_exit=0 || insert_exit=$?
     if [ "$insert_exit" -eq 1 ] &&
-        grep -qF "insert.kth:2: error: cannot insert at list position 5 in a list of length 2" <<<"$insert_log" &&
+        grep -qF "insert.kth:2:1: error: cannot insert at list position 5 in a list of length 2" <<<"$insert_log" &&
         ! grep -qF "still running" <<<"$insert_log"; then
         echo "[PASS] wrong insert position stops"
     else

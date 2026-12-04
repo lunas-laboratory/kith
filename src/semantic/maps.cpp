@@ -231,9 +231,9 @@ func _kith_map_value_at(map, key, kind, place) {
     entry = _kith_map_entry(map, key, kind)
     if entry == 0 {
         if kind == 0 {
-            _kith.fail("{memory.read_string(place)}: error: the map has no key {key}\n")
+            _kith.fail("{memory.read_string(place)}: error: the map has no key {key}\n  help: Use map.has(key) to check first, or map.get(key, default) for a fallback.\n")
         }
-        _kith.fail("{memory.read_string(place)}: error: the map has no key \"{memory.read_string(key)}\"\n")
+        _kith.fail("{memory.read_string(place)}: error: the map has no key \"{memory.read_string(key)}\"\n  help: Use map.has(key) to check first, or map.get(key, default) for a fallback.\n")
     }
     return entry + 16
 }
