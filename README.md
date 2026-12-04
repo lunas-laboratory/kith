@@ -138,6 +138,11 @@ a number in a README.
 
 Both compile and run `tests/cases/*.kth` and check their output.
 
+## Editor support
+
+`editors/vscode` has a VS Code extension with syntax highlighting for `.kth`
+files. See `editors/vscode/README.md` to try it.
+
 ## Status
 
 Alpha. Things change, and diagnostics are still better than the optimizer.

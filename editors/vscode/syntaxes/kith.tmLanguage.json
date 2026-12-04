@@ -1,0 +1,301 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Kith",
+  "scopeName": "source.kith",
+  "fileTypes": ["kth"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#directive" },
+    { "include": "#struct-enum-decl" },
+    { "include": "#function-decl" },
+    { "include": "#match-header" },
+    { "include": "#keywords" },
+    { "include": "#match-arm-range" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#strings" },
+    { "include": "#builtin-modules" },
+    { "include": "#builtin-functions" },
+    { "include": "#enum-member" },
+    { "include": "#dotted-call" },
+    { "include": "#dotted-property" },
+    { "include": "#call" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.kith",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.kith",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [{ "include": "#comments" }]
+        }
+      ]
+    },
+    "directive": {
+      "name": "keyword.control.directive.kith",
+      "match": "^\\s*(#use)\\b",
+      "captures": { "1": { "name": "keyword.control.import.kith" } }
+    },
+    "keywords": {
+      "patterns": [
+        { "include": "#for-header" },
+        { "include": "#repeat-header" },
+        {
+          "name": "keyword.control.kith",
+          "match": "\\b(if|elif|else|while|repeat|match|break|continue|return)\\b"
+        },
+        {
+          "name": "keyword.other.kith",
+          "match": "\\b(func|struct|enum|fixed|global|free)\\b"
+        },
+        {
+          "name": "variable.language.self.kith",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "for-header": {
+      "begin": "\\b(for)\\b",
+      "beginCaptures": { "1": { "name": "keyword.control.kith" } },
+      "end": "(?={)",
+      "patterns": [
+        {
+          "name": "keyword.control.kith",
+          "match": "\\b(to|in)\\b"
+        },
+        {
+          "name": "keyword.control.loop-modifier.kith",
+          "match": "\\btogether\\b"
+        },
+        { "include": "#comments" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#strings" },
+        { "include": "#builtin-modules" },
+        { "include": "#builtin-functions" },
+        { "include": "#enum-member" },
+        { "include": "#dotted-call" },
+        { "include": "#dotted-property" },
+        { "include": "#call" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "repeat-header": {
+      "begin": "\\b(repeat)\\b",
+      "beginCaptures": { "1": { "name": "keyword.control.kith" } },
+      "end": "(?={)",
+      "patterns": [
+        {
+          "name": "keyword.control.loop-modifier.kith",
+          "match": "\\btogether\\b"
+        },
+        { "include": "#comments" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#strings" },
+        { "include": "#builtin-modules" },
+        { "include": "#builtin-functions" },
+        { "include": "#enum-member" },
+        { "include": "#dotted-call" },
+        { "include": "#dotted-property" },
+        { "include": "#call" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "match-header": {
+      "begin": "\\b(match)\\b",
+      "beginCaptures": { "1": { "name": "keyword.control.kith" } },
+      "end": "(?={)",
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#strings" },
+        { "include": "#enum-member" },
+        { "include": "#dotted-call" },
+        { "include": "#dotted-property" },
+        { "include": "#call" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "match-arm-range": {
+      "begin": "^(?=\\s*[^\\n{}]+?\\s+to\\s+[^\\n{}]+?\\s*\\{)",
+      "end": "(?=\\{)",
+      "patterns": [
+        {
+          "name": "keyword.control.kith",
+          "match": "\\bto\\b"
+        },
+        { "include": "#comments" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#strings" },
+        { "include": "#builtin-modules" },
+        { "include": "#builtin-functions" },
+        { "include": "#enum-member" },
+        { "include": "#dotted-call" },
+        { "include": "#dotted-property" },
+        { "include": "#call" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+    "constants": {
+      "name": "constant.language.kith",
+      "match": "\\b(true|false)\\b"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.kith",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.kith",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.kith",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9]+)?(_ms|_ns|_s)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.kith",
+          "match": "\\b[0-9][0-9_]*[eE][+-]?[0-9]+(_ms|_ns|_s)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.kith",
+          "match": "\\b[0-9][0-9_]*(_ms|_ns|_s)?\\b"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.kith",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.kith",
+          "match": "\\\\(n|r|t|\"|\\\\|\\{|\\}|x[0-9a-fA-F]{2})"
+        },
+        {
+          "name": "meta.interpolation.kith",
+          "begin": "(?<!\\\\)\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.kith" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.kith" } },
+          "patterns": [
+            {
+              "name": "keyword.operator.format-spec.kith",
+              "match": ":[<>^]?#?0?[0-9]{0,4},?(\\.[0-9]{1,2})?[xXbodf%]?(?=\\})"
+            },
+            { "include": "#strings" },
+            { "include": "#keywords" },
+            { "include": "#constants" },
+            { "include": "#numbers" },
+            { "include": "#builtin-modules" },
+            { "include": "#builtin-functions" },
+            { "include": "#enum-member" },
+            { "include": "#dotted-call" },
+            { "include": "#dotted-property" },
+            { "include": "#call" },
+            { "include": "#operators" },
+            { "include": "#punctuation" }
+          ]
+        }
+      ]
+    },
+    "struct-enum-decl": {
+      "match": "\\b(struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.other.kith" },
+        "2": { "name": "entity.name.type.kith" }
+      }
+    },
+    "function-decl": {
+      "match": "\\b(func)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": { "name": "keyword.other.kith" },
+        "2": { "name": "entity.name.function.kith" }
+      }
+    },
+    "builtin-modules": {
+      "match": "\\b(output|string|math|array|map|file|input|net|os|env|sys|time|memory|rand|process|draw|proj|compiler)(?=\\.[A-Za-z_])",
+      "name": "support.class.module.kith"
+    },
+    "builtin-functions": {
+      "match": "\\b(color|array|int|float)(?=\\s*\\()",
+      "name": "support.function.builtin.kith"
+    },
+    "enum-member": {
+      "match": "\\b([A-Z][A-Za-z0-9_]*)\\s*\\.\\s*([A-Za-z_][A-Za-z0-9_]*)\\b(?!\\s*\\()",
+      "captures": {
+        "1": { "name": "entity.name.type.kith" },
+        "2": { "name": "variable.other.enummember.kith" }
+      }
+    },
+    "dotted-call": {
+      "match": "\\.([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": { "1": { "name": "entity.name.function.kith" } }
+    },
+    "dotted-property": {
+      "match": "\\.([A-Za-z_][A-Za-z0-9_]*)\\b(?!\\s*\\()",
+      "captures": { "1": { "name": "variable.other.property.kith" } }
+    },
+    "call": {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": { "1": { "name": "entity.name.function.kith" } }
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.compound-assignment.kith",
+          "match": "(\\+=|-=|\\*=|/=|%=|\\^=|<<=|>>>=|>>=|&=|\\|=)"
+        },
+        {
+          "name": "keyword.operator.logical.kith",
+          "match": "(&&|\\|\\||!(?!=))"
+        },
+        {
+          "name": "keyword.operator.bitwise.kith",
+          "match": "(>>>|<<|>>|&|\\||\\^|~)"
+        },
+        {
+          "name": "keyword.operator.comparison.kith",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.assignment.kith",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.kith",
+          "match": "(\\+|-|\\*|/|%)"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.separator.comma.kith", "match": "," },
+        { "name": "punctuation.separator.semicolon.kith", "match": ";" },
+        { "name": "punctuation.accessor.kith", "match": "\\." },
+        { "name": "punctuation.separator.colon.kith", "match": ":" },
+        { "name": "punctuation.section.block.begin.kith", "match": "\\{" },
+        { "name": "punctuation.section.block.end.kith", "match": "\\}" },
+        { "name": "punctuation.section.parens.begin.kith", "match": "\\(" },
+        { "name": "punctuation.section.parens.end.kith", "match": "\\)" },
+        { "name": "punctuation.section.brackets.begin.kith", "match": "\\[" },
+        { "name": "punctuation.section.brackets.end.kith", "match": "\\]" }
+      ]
+    }
+  }
+}
