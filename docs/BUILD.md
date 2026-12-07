@@ -141,6 +141,6 @@ $env:KITH_TARGET = "posix"
 A `.kithmeta` file next to the output records the modification time of the
 compiler and of the runtime object, the backend, the optimization level, and
 the modification time of every loaded source file, including the files named
-with `#use`. A build is skipped only when all of those are exactly the same,
+with `#`. A build is skipped only when all of those are exactly the same,
 so a file restored with an older timestamp also triggers a rebuild. File
 contents are not hashed. `--force` and `--warn-together` always rebuild.

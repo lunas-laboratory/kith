@@ -1,0 +1,14 @@
+host = arg(1, "localhost")
+start = arg(2, 10)
+end = arg(3, 20)
+missing = arg(99, "none")
+output.line("host: {host}")
+output.line("range: {start}..{end}")
+output.line("missing: [{missing}]")
+output.line("ok: {start less end} {end at_least start} {end more 0}")
+
+sum = 0
+for n = 1 through 4 {
+    sum += n
+}
+output.line("through: {sum}")

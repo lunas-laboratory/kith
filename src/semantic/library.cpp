@@ -703,6 +703,33 @@ func _kith_fmt_text(text, flags, limit, width) {
 }
 )KITH";
 
+const char* const kArgsRuntime = R"KITH(
+func _kith_sys_args(index, fallback) {
+    if index < 0 || index >= sys.args_count() {
+        return fallback
+    }
+    return sys.args(index)
+}
+
+func _kith_sys_int(index, fallback) {
+    if index < 0 || index >= sys.args_count() {
+        return fallback
+    }
+    return string.parse_int(sys.args(index))
+}
+)KITH";
+
+const char* const kNetRuntime = R"KITH(
+func _kith_net_open(host, port) {
+    c = net.connect(host, port)
+    if c == 0 {
+        return 0
+    }
+    net.close(c)
+    return 1
+}
+)KITH";
+
 const char* const kNumberRuntime = R"KITH(
 func _kith_text_start(text) {
     at = text
@@ -1348,6 +1375,36 @@ ExprPtr lowerListCall(Expr& expression) {
         return call(whole ? "_kith_text_int" : "_kith_text_float",
                     whole ? ValueType::Integer : ValueType::Float, pos, std::move(passed));
     }
+    if (name == "sys.args" && arguments.size() == 2)
+        return call("_kith_sys_args", ValueType::String, pos, std::move(arguments));
+    if (name == "sys.int" && arguments.size() == 2)
+        return call("_kith_sys_int", ValueType::Integer, pos, std::move(arguments));
+    if (name == "arg" && arguments.size() == 2) {
+        const bool text = arguments[1]->type.kind == ValueType::String ||
+            arguments[1]->kind == Expr::Kind::String;
+        return call(text ? "_kith_sys_args" : "_kith_sys_int",
+                    text ? ValueType::String : ValueType::Integer, pos, std::move(arguments));
+    }
+    if (name == "net.open" && arguments.size() == 2)
+        return call("_kith_net_open", ValueType::Integer, pos, std::move(arguments));
+    if (name == "net.host" && !arguments.empty()) {
+        auto list = std::make_unique<Expr>();
+        list->kind = Expr::Kind::ArrayLiteral;
+        list->type = expression.type.kind == ValueType::Unknown
+            ? listType(ValueType::String) : expression.type;
+        list->pos = pos;
+        list->arguments = std::move(arguments);
+        return list;
+    }
+    if (name == "net.ports" && arguments.size() == 2) {
+        auto list = std::make_unique<Expr>();
+        list->kind = Expr::Kind::ArrayLiteral;
+        list->type = expression.type.kind == ValueType::Unknown
+            ? listType(ValueType::Integer) : expression.type;
+        list->pos = pos;
+        list->arguments = std::move(arguments);
+        return list;
+    }
     if (name == "array.pop" && arguments.size() == 2) {
         const Type item = expression.type;
         std::vector<ExprPtr> passed;
@@ -1858,8 +1915,9 @@ void addLibraryRuntime(Program& program, Diagnostics& diagnostics, LibraryCode c
 }
 
 void addWholeLibrary(Program& program) {
-    appendAnalyzed(program, {kListRuntime, kNumberRuntime, kFormatRuntime, kBuilderRuntime,
-                             kShowRuntime, mapRuntimeSource(), seenRuntimeSource()});
+    appendAnalyzed(program, {kListRuntime, kArgsRuntime, kNumberRuntime, kFormatRuntime,
+                             kBuilderRuntime, kShowRuntime, mapRuntimeSource(),
+                             seenRuntimeSource()});
 }
 
 void showWholeValues(Program& program, LibraryCode code) {
@@ -1883,16 +1941,30 @@ void buildTextInLoops(Program& program, LibraryCode code) {
 void lowerLibraryCalls(Program& program, LibraryCode code) {
     bool lists = false;
     bool numbers = false;
+    bool args = false;
+    bool net = false;
     for (const auto& function : program.functions)
         visitAllExpressions(function.body, [&](const Expr& expression) {
             if (expression.kind != Expr::Kind::Call) return;
             numbers = numbers || expression.text == "string.parse_int" ||
                 expression.text == "string.parse_float";
+            args = args || expression.text == "sys.int" || expression.text == "arg" ||
+                (expression.text == "sys.args" && expression.arguments.size() == 2);
+            net = net || expression.text == "net.open";
             lists = lists || isListHelper(expression.text) ||
                 (expression.text == "array.pop" && expression.arguments.size() == 2);
         });
     if (lists) appendAnalyzed(program, {kListRuntime}, code);
-    if (numbers) appendAnalyzed(program, {kNumberRuntime}, code);
+    // Always emit bodies for args/net helpers: the prebuilt native runtime only
+    // keeps functions that something in the stub references, so new helpers
+    // would otherwise be declarations with no implementation.
+    if (args) {
+        appendAnalyzed(program, {kArgsRuntime}, LibraryCode::Bodies);
+        appendAnalyzed(program, {kNumberRuntime}, LibraryCode::Bodies);
+    } else if (numbers) {
+        appendAnalyzed(program, {kNumberRuntime}, code);
+    }
+    if (net) appendAnalyzed(program, {kNetRuntime}, LibraryCode::Bodies);
     for (auto& function : program.functions) lowerStatements(function.body);
     dropUnused(program);
 }

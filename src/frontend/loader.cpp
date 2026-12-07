@@ -59,7 +59,7 @@ struct Loader {
         if (done.count(key)) return;
         if (active.count(key)) {
             diagnostics.error(fromPos, "K117",
-                "Circular #use involving '" + path.filename().string() + "'.",
+                "Circular # import involving '" + path.filename().string() + "'.",
                 "Break the cycle so each file is only imported once on any path.");
             return;
         }

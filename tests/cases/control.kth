@@ -31,6 +31,21 @@ if 0 || 1 {
     either = 1
 }
 
+words = 0
+if 3 less 10 {
+    words = words + 1
+}
+if 10 more 3 {
+    words = words + 1
+}
+if 3 at_most 3 {
+    words = words + 1
+}
+if 5 at_least 5 {
+    words = words + 1
+}
+
 output.line("n: {n}")
 output.line("total: {total}")
 output.line("either: {either}")
+output.line("words: {words}")

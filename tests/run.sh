@@ -47,7 +47,8 @@ run_case() {
 
 run_case basics "sum: 15" "double: 30" "tail: 42" "deep: 500000500000"
 run_case tailcall "sum: 500000500000" "swap: 2003" "half: 500000.0" "down: 7 -1" "squares: 385"
-run_case control "n: 8" "total: 207" "either: 1"
+run_case control "n: 8" "total: 207" "either: 1" "words: 4"
+run_case args "host: localhost" "range: 10..20" "missing: [none]" "ok: 1 1 1" "through: 10"
 run_case loops "sum: 10" "odds: 5" "walk: 6"
 run_case arrays "first: 10" "second: 99" "filled0: 7" "walk: 139"
 run_case strings "joined: hello!" "head: hello" "ordered: -1" "chars: h d" "built: a-b-c-" \
@@ -362,7 +363,7 @@ check_incremental_build() {
     rm -rf "$dir"
     mkdir -p "$dir"
     printf 'func value() {\n    return 1\n}\n' >"$dir/part.kth"
-    printf '#use "./part.kth"\noutput.line(value())\n' >"$dir/main.kth"
+    printf '#"./part.kth"\noutput.line(value())\n' >"$dir/main.kth"
     ./kith --build "$dir/main.kth" -out "$dir/main" >"$dir/log" 2>&1
     local again
     again="$(./kith --build "$dir/main.kth" -out "$dir/main" 2>&1)"
@@ -375,7 +376,7 @@ check_incremental_build() {
     printf 'func value() {\n    return 2\n}\n' >"$dir/part.kth"
     ./kith --build "$dir/main.kth" -out "$dir/main" >"$dir/log" 2>&1
     if [ "$("$dir/main")" != "2" ]; then
-        echo "[FAIL] incremental build (changed #use file was not rebuilt)"
+        echo "[FAIL] incremental build (changed # import file was not rebuilt)"
         failures=$((failures + 1))
         return
     fi

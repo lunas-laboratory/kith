@@ -106,7 +106,7 @@ named arguments, automatic memory freeing without a garbage collector,
 program-wide constants, bitwise operators and compound assignment, `match`,
 parallel `together` loops, file and console I/O (buffered like C stdio),
 string helpers and formatting, sorting and searching lists, math, memory
-access, `#use` for splitting a program across files, an optional `process`
+access, `#` imports for splitting a program across files, an optional `process`
 module and a `draw` module, both for Windows and Linux.
 
 List positions and integer division are checked: a wrong position or a

@@ -739,8 +739,17 @@ int main(int argc, char** argv) {
     if (build && !checkOnly) {
         if (outputPath.empty()) {
             outputPath = sourcePath;
+#if defined(_WIN32)
+            outputPath.replace_extension(".exe");
+#else
+            outputPath.replace_extension("");
+#endif
+        }
+#if defined(_WIN32)
+        else if (outputPath.extension().empty()) {
             outputPath.replace_extension(".exe");
         }
+#endif
         if (outputPath.is_relative()) outputPath = fs::current_path() / outputPath;
         outputPath = fs::absolute(outputPath);
 
@@ -850,6 +859,11 @@ int main(int argc, char** argv) {
             outputPath.replace_extension("");
 #endif
         }
+#if defined(_WIN32)
+        else if (outputPath.extension().empty()) {
+            outputPath.replace_extension(".exe");
+        }
+#endif
         if (outputPath.is_relative()) outputPath = fs::current_path() / outputPath;
         outputPath = fs::absolute(outputPath);
         std::error_code directoryError;

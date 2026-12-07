@@ -53,7 +53,9 @@ function Invoke-KithCase {
 
 Invoke-KithCase "basics"   -Expected @("sum: 15", "double: 30", "tail: 42", "deep: 500000500000")
 Invoke-KithCase "tailcall" -Expected @("sum: 500000500000", "swap: 2003", "half: 500000.0", "down: 7 -1", "squares: 385")
-Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1")
+Invoke-KithCase "control"  -Expected @("n: 8", "total: 207", "either: 1", "words: 4")
+Invoke-KithCase "args"     -Expected @("host: localhost", "range: 10..20", "missing: [none]", "ok: 1 1 1",
+                                       "through: 10")
 Invoke-KithCase "loops"    -Expected @("sum: 10", "odds: 5", "walk: 6")
 Invoke-KithCase "arrays"   -Expected @("first: 10", "second: 99", "filled0: 7", "walk: 139")
 Invoke-KithCase "strings"  -Expected @("joined: hello!", "head: hello", "ordered: -1",

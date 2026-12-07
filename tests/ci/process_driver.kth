@@ -1,4 +1,4 @@
-#use process
+#process
 
 pid = string.parse_int(sys.args(1))
 cell = string.parse_int(sys.args(2))

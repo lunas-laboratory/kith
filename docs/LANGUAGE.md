@@ -15,7 +15,7 @@ need it: [default and named arguments](#default-values-and-named-arguments),
 ## Comments
 
 ~~~kith
-// to the end of the line
+.// to the end of the line
 /* a block comment, which may span lines
    /* and nest */ like this */
 ~~~
@@ -54,7 +54,7 @@ func sum_to(n, acc) {
     return sum_to(n - 1, acc + n)
 }
 
-output.line(sum_to(1000000, 0)) // 500000500000
+output.line(sum_to(1000000, 0)) .// 500000500000
 ~~~
 
 The call has to be the whole return value. `return n + sum_to(n - 1)` uses the
@@ -94,7 +94,7 @@ Statements may stand outside a function. A program written this way gets an
 implicit `main`, so a short script needs no wrapper:
 
 ~~~kith
-#use process
+#process
 
 proc = open("testgame.exe")
 base = module(proc, "game.exe")
@@ -151,19 +151,19 @@ to other functions as parameters instead.
 
 ## Multi-file programs
 
-`#use "path.kth"` pulls another source file into the same program. Paths are
-resolved relative to the file that contains the directive. Builtin modules keep
-the unquoted form:
+`#` works like C++ `#include`, but you write the thing you want right after
+it: `#process`, `#draw`, `#net`, or a file path. Paths are resolved relative
+to the file that contains the directive:
 
 ~~~kith
-#use process
-#use "./math.kth"
+#process
+#"./math.kth"
 
 output.line("{add(2, 3)}")
 ~~~
 
 ~~~kith
-// math.kth
+.// math.kth
 func add(a, b) {
     return a + b
 }
@@ -173,12 +173,12 @@ Rules:
 
 - The CLI entry file is the only file that may contain top-level statements or
   `func main()`.
-- Imported files may declare `#use`, `struct`, and `func` only.
+- Imported files may declare `#…` modules/imports, `struct`, and `func` only.
 - All functions and structs share one flat namespace after loading. Duplicate
   names are errors.
 - The same file imported through multiple paths is loaded once.
-- Circular `#use` chains are rejected with a diagnostic.
-- `#use process` / `#use draw` in any loaded file enables that builtin module
+- Circular `#` import chains are rejected with a diagnostic.
+- `#process` / `#draw` / `#net` in any loaded file enables that builtin module
   for the whole program.
 
 There are no packages, visibility modifiers, or search paths in this build.
@@ -212,7 +212,7 @@ func buffer_pages() {
 
 Constants are folded at compile time and replaced by their value at every
 use, so they cost nothing at run time. They may refer to each other in any
-order and across `#use` files; a cycle is an error (K253), as is a value
+order and across `#` imported files; a cycle is an error (K253), as is a value
 that cannot be computed, such as `1 / 0`. A constant cannot be reassigned
 (K211), and a parameter cannot take a constant's name (K255).
 
@@ -223,10 +223,10 @@ before. Imported files may only declare constants (K123).
 ## Control flow
 
 ~~~kith
-if count > 10 {
+if count more 10 {
     output.line("large")
 }
-elif count > 0 {
+elif count more 0 {
     output.line("positive")
 }
 else {
@@ -235,7 +235,7 @@ else {
 
 n = 0
 
-while n < 3 {
+while n less 3 {
     output.line("again")
     n = n + 1
 }
@@ -264,6 +264,10 @@ for i = 0 to 5 {
 Blank lines and spaces inside blocks are fine — write code with the same
 breathing room you would use in C++.
 
+Comparisons can use everyday words instead of symbols: `less` for `<`,
+`more` for `>`, `at_most` for `<=`, and `at_least` for `>=`. The symbols
+still work.
+
 `while` re-checks its condition before every iteration and stops when the
 condition is zero. A `repeat` count must be an integer; a zero or negative
 count executes the body zero times.
@@ -272,6 +276,7 @@ Everyday loops stay small:
 
 - `for i = start to end { ... }` — `i` runs from `start` up to (but not
   including) `end`, stepping by `1`
+- `for i = start through end { ... }` — same, but `end` is included
 - `for item in nums { ... }` — walk each element of an array
 - `for i, item in nums { ... }` — the same, with `i` counting from 0
 - `for key, value in ages { ... }` — walk a map's keys and values in the
@@ -589,11 +594,11 @@ shift is defined.
 ### Numeric literals
 
 ~~~kith
-count = 1_000_000          // _ between digits is ignored
-mask = 0xFFFF_0000         // hexadecimal
-bits = 0b1010_1010         // binary
-rate = 2.5e-3              // float with exponent
-all = 0xFFFFFFFFFFFFFFFF   // hex and binary spell a full 64-bit pattern: -1
+count = 1_000_000          .// _ between digits is ignored
+mask = 0xFFFF_0000         .// hexadecimal
+bits = 0b1010_1010         .// binary
+rate = 2.5e-3              .// float with exponent
+all = 0xFFFFFFFFFFFFFFFF   .// hex and binary spell a full 64-bit pattern: -1
 ~~~
 
 Decimal integers must fit in a signed 64-bit value.
@@ -607,7 +612,7 @@ integer to a float. Integers already promote to floats automatically in
 mixed arithmetic, so `float` is only needed to force float division:
 
 ~~~kith
-whole = int(3.9)              // 3
+whole = int(3.9)              .// 3
 average = float(total) / count
 ~~~
 
@@ -621,8 +626,8 @@ An array, or list, holds items of one kind. `array.push` adds one more:
 ~~~kith
 nums = [10, 20, 30]
 empty = []
-slots = array(4)          // four zero integers
-filled = array(3, 7)      // [7, 7, 7]
+slots = array(4)          .// four zero integers
+filled = array(3, 7)      .// [7, 7, 7]
 ~~~
 
 Items can be numbers, text, structs, maps or other lists (see
@@ -672,13 +677,13 @@ any position, so `pop(a, 0)` takes the first one. `array.concat(a, b)` adds ever
 
 ~~~kith
 scores = [42, 7, 19]
-scores.sort()                  // [7, 19, 42]
-scores.reverse()               // [42, 19, 7]
-at = scores.find(19)           // 1, or -1 when it is missing
+scores.sort()                  .// [7, 19, 42]
+scores.reverse()               .// [42, 19, 7]
+at = scores.find(19)           .// 1, or -1 when it is missing
 if scores.has(7) {
-    scores.insert(0, 100)      // [100, 42, 19, 7]
+    scores.insert(0, 100)      .// [100, 42, 19, 7]
 }
-first = scores.pop(0)          // 100; scores is [42, 19, 7] again
+first = scores.pop(0)          .// 100; scores is [42, 19, 7] again
 ~~~
 
 | Call | Result |
@@ -707,7 +712,7 @@ function on the text itself:
 ~~~kith
 words = "pear,fig,apple".split(",")
 words.sort()
-output.line(words.join(" + "))     // apple + fig + pear
+output.line(words.join(" + "))     .// apple + fig + pear
 output.line("  Kith ".trim().upper())
 nums = [1, 2, 3]
 nums.push(4)
@@ -725,7 +730,7 @@ items. `array.slice(a, 0, a.length)` makes a copy; lists, maps and structs
 inside it are still shared. `memory.free(a)` releases only `a` itself, not
 what it holds, and no other name may use `a` afterwards.
 
-When `#use process` is active, `read`/`write` still mean process memory if the first argument is a process handle. Pass an array as the first argument to use the array forms.
+When `#process` is active, `read`/`write` still mean process memory if the first argument is a process handle. Pass an array as the first argument to use the array forms.
 
 ## Maps
 
@@ -842,7 +847,7 @@ struct Vec {
 }
 
 v = Vec(3.0, 4.0)
-output.line(v.length())        // 5.0
+output.line(v.length())        .// 5.0
 v.scale()
 w = v.add(Vec(y = 1.0))
 ~~~
@@ -872,7 +877,7 @@ match paint {
     Color.Green { output.line("green") }
     else { output.line("something else") }
 }
-output.line(Color.name(paint))   // Green
+output.line(Color.name(paint))   .// Green
 ~~~
 
 Members count up from `0`, or from the last value given with `=`, which may
@@ -881,7 +886,7 @@ replaced by its number when the program is built, so it costs nothing and
 works in `match`, in `fixed` constants and as a default value. A member is a
 plain integer, so it can be stored in lists, maps and fields, compared and
 printed. `Color.name(value)` gives the member's name as text, or `""` when no
-member has that value. Enums may be declared in any file loaded with `#use`.
+member has that value. Enums may be declared in any file loaded with `#`.
 An empty enum, a repeated member, an unknown member and an enum name that is
 already taken are errors (K127).
 
@@ -956,11 +961,11 @@ struct Point {
     y
 }
 
-output.line([1, 2, 3])                  // [1, 2, 3]
-output.line({"ada": 36, "bob": 41})     // {"ada": 36, "bob": 41}
-output.line(Point(1, 2.5))              // Point(x=1, y=2.5)
+output.line([1, 2, 3])                  .// [1, 2, 3]
+output.line({"ada": 36, "bob": 41})     .// {"ada": 36, "bob": 41}
+output.line(Point(1, 2.5))              .// Point(x=1, y=2.5)
 names = ["a", "say \"hi\""]
-output.line("names: {names}")           // names: ["a", "say \"hi\""]
+output.line("names: {names}")           .// names: ["a", "say \"hi\""]
 ~~~
 
 Text inside a list, map or struct is shown in quotes, with `\"`, `\\`, `\n`,
@@ -975,9 +980,9 @@ way Python does: lists item by item, maps by their keys and values in any
 order, and structs field by field, as deep as the data goes:
 
 ~~~kith
-output.line([1, 2] == [1, 2])                   // 1
-output.line({"a": 1, "b": 2} == {"b": 2, "a": 1}) // 1
-output.line(Point(1, 2) != Point(1, 3))         // 1
+output.line([1, 2] == [1, 2])                   .// 1
+output.line({"a": 1, "b": 2} == {"b": 2, "a": 1}) .// 1
+output.line(Point(1, 2) != Point(1, 3))         .// 1
 ~~~
 
 Both sides must hold the same kinds of values (K219). Decimals compare as
@@ -996,8 +1001,8 @@ hexadecimal) and `\{` / `\}` for literal braces. Interpolations are
 expressions between unescaped braces:
 
 ~~~kith
-output.line("total: {total}")       // interpolation
-output.line("json: \{\"n\": {n}\}")  // json: {"n": 5}
+output.line("total: {total}")       .// interpolation
+output.line("json: \{\"n\": {n}\}")  .// json: {"n": 5}
 ~~~
 
 An interpolation may contain any expression, including calls that take
@@ -1018,12 +1023,12 @@ A colon after the value chooses how it is written:
 price = 3.14159
 count = 1234567
 address = 0x7FF6A000
-output.line("{price:.2}")       // 3.14
-output.line("{count:,}")        // 1,234,567
-output.line("{address:#x}")     // 0x7ff6a000
-output.line("{7:03}")           // 007
-output.line("{0.256:.1%}")      // 25.6%
-output.line("[{"tea":<6}]")     // [tea   ]
+output.line("{price:.2}")       .// 3.14
+output.line("{count:,}")        .// 1,234,567
+output.line("{address:#x}")     .// 0x7ff6a000
+output.line("{7:03}")           .// 007
+output.line("{0.256:.1%}")      .// 25.6%
+output.line("[{"tea":<6}]")     .// [tea   ]
 ~~~
 
 The parts are written in this order, and each one is optional:
@@ -1069,7 +1074,7 @@ walks every byte in order:
 
 ~~~kith
 word = "cat"
-first = word[0]            // "c"
+first = word[0]            .// "c"
 for letter in word {
     output.write(letter)
 }
@@ -1147,7 +1152,7 @@ best accuracy.
 
 ## File and console input
 
-These builtins are always available (no `#use` required). Paths and text are
+These builtins are always available (no `#` module required). Paths and text are
 UTF-8 strings. Failures return an empty string or `0` rather than aborting.
 
 Standard output is buffered, the same way C's stdio buffers it: when stdout
@@ -1230,9 +1235,9 @@ same generator without touching the operating system.
 For simple duration measurements, `time.start(unit)` starts a high-resolution timer and `time.stop()` stops it and prints the elapsed duration automatically. The zero in the unit literal selects the output unit; it is not a sleep duration:
 
 ~~~kith
-time.start(0_ms) // milliseconds
-// or time.start(0_s) for seconds
-// or time.start(0_ns) for nanoseconds
+time.start(0_ms) .// milliseconds
+.// or time.start(0_s) for seconds
+.// or time.start(0_ns) for nanoseconds
 
 repeat 100000 {
     result = result + x + y
@@ -1249,7 +1254,7 @@ The timer's physical resolution depends on Windows and the hardware; more decima
 
 ## Draw and color
 
-Import with `#use draw`. It works on Windows and Linux. Drawing goes to a
+Import with `#draw`. It works on Windows and Linux. Drawing goes to a
 transparent top-most overlay that mouse clicks pass through. The hot path keeps
 colors as packed `AARRGGBB` integers — no heap, no string parse at draw time.
 
@@ -1263,13 +1268,13 @@ drawing does nothing.
 ### Color forms
 
 ~~~kith
-#use draw
+#draw
 
-a = color(0, 255, 0)          // r, g, b → opaque
-b = color(0x00FF00)           // 24-bit RGB hex → opaque
-c = color(0x8000FF00)         // 32-bit AARRGGBB hex (alpha kept)
-d = color(0, 255, 0, 128)     // r, g, b, a
-e = 0xFF00FF00                // raw packed value, no call
+a = color(0, 255, 0)          .// r, g, b → opaque
+b = color(0x00FF00)           .// 24-bit RGB hex → opaque
+c = color(0x8000FF00)         .// 32-bit AARRGGBB hex (alpha kept)
+d = color(0, 255, 0, 128)     .// r, g, b, a
+e = 0xFF00FF00                .// raw packed value, no call
 ~~~
 
 All of these produce the same integer type. Prefer a raw `0xAARRGGBB`
@@ -1283,7 +1288,7 @@ never touches the heap.
 screen pixels from the top-left:
 
 ~~~kith
-#use draw
+#draw
 
 draw.begin()
 draw.circle(960, 540, 120, color(0, 255, 0))
@@ -1304,8 +1309,8 @@ By default the overlay is fullscreen. Bind it to a game window so world-to-scree
 coordinates match the client area:
 
 ~~~kith
-draw.attach(proc)              // main window of an opened process
-draw.target("AssaultCube")     // or find by title
+draw.attach(proc)              .// main window of an opened process
+draw.target("AssaultCube")     .// or find by title
 w = draw.width()
 h = draw.height()
 ~~~
@@ -1332,14 +1337,14 @@ the point is behind the camera. `draw.box` draws four lines in one call.
 
 ## Process information
 
-Import the process module with `#use process`. It works on Windows and
+Import the process module with `#process`. It works on Windows and
 on x86-64 Linux (kernel 5.3 or newer), with the same functions and results;
 see "Process memory on Linux" for the differences. Without the directive, the process
 names below are rejected with a diagnostic that names the missing module, so a
 program cannot silently call into the module by accident.
 
 ~~~kith
-#use process
+#process
 
 func main() {
     pid = process.current_id()
@@ -1354,16 +1359,17 @@ import.
 Command-line arguments arrive as strings, index 0 being the program itself:
 
 ~~~kith
-func main() {
-    output.line("count: {sys.args_count()}")
-    name = sys.args(1)
-    output.line("hello, {name}")
-}
+host = arg(1, "127.0.0.1")
+port = arg(2, 8080)
+output.line("hello, {host}")
 ~~~
 
 `sys.args_count()` is the argument count including the program name.
-`sys.args(i)` returns argument `i`, or `""` when `i` is negative or past the
-end. Spaces inside one argument need double quotes on the command line:
+`arg(i, default)` reads argument `i`, or uses `default` when that slot is
+missing — text default for text, number default for a whole number.
+`sys.args(i)` / `sys.args(i, default)` and `sys.int(i, default)` still work
+when you want the longer names. Spaces inside one argument need double
+quotes on the command line:
 
 ~~~console
 program.exe "hello world" 8080
@@ -1481,6 +1487,30 @@ page = net.recv(c)
 closed = net.close(c)
 ~~~
 
+To only ask "is this port open?", use one call: `net.open(host, port)`
+connects, closes right away, and returns `1` or `0`:
+
+~~~kith
+if net.open("127.0.0.1", 80) {
+    output.line("web server is up")
+}
+~~~
+
+A full scan stays small. `#net`, then name the hosts and the port
+range, then `net.scan` runs a block for every open port (`together` uses
+every core). IPv4 addresses may be written without quotes.
+`.len` is short for `.length`:
+
+~~~kith
+#net
+host = net.host(127.0.0.1)
+ports = net.ports(1, 1024)
+open = net.scan(host, ports, together) {
+    output.line("open: {port}")
+}
+output.line("done, {open.len} open")
+~~~
+
 `net.send` returns the bytes handed over, `net.recv` returns up to 64 KiB
 as a string (`""` when the peer closed or the handle is bad), and
 `net.close` returns `1`. Servers flip the shape: `net.listen(port)` binds
@@ -1521,12 +1551,12 @@ error: cannot listen on port 8080 (another program is using it, or it is not all
 
 ## Process memory and modules
 
-With `#use process` active, Kith can open another process by image name or by
+With `#process` active, Kith can open another process by image name or by
 process ID and read or write its memory. Every call that targets another process
 takes a handle as its first argument.
 
 ~~~kith
-#use process
+#process
 
 func main() {
     proc = open("testgame.exe")
@@ -1566,7 +1596,7 @@ alongside the memory rights, so `kill` works on anything the program could
 open:
 
 ~~~kith
-#use process
+#process
 
 proc = open("testgame.exe")
 if proc != 0 {
@@ -1610,7 +1640,7 @@ the call, which is what a script needs when the same code has to work against bo
 32- and 64-bit images:
 
 ~~~kith
-#use process
+#process
 
 proc = open("ac_client.exe")
 base = module(proc, "ac_client.exe")
@@ -1639,7 +1669,7 @@ without a cast.
 ### Blocks of memory
 
 ~~~kith
-#use process
+#process
 
 func main() {
     proc = open("testgame.exe")
@@ -1678,7 +1708,7 @@ a module that is not loaded yields `0` rather than an error.
 ### Discovery
 
 ~~~kith
-#use process
+#process
 
 func main() {
     names = process.list()
@@ -1702,7 +1732,7 @@ program easier to scan when it mixes process calls with the rest of the standard
 library:
 
 ~~~kith
-#use process
+#process
 
 func main() {
     proc = process.open("testgame.exe")
@@ -1893,7 +1923,7 @@ above is the safe shape.
 Pattern scanning finds bytes in another process without reading it home first:
 
 ~~~kith
-#use process
+#process
 
 proc = open("testgame.exe")
 base = module(proc, "testgame.exe")

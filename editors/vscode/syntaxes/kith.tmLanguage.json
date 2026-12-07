@@ -28,7 +28,7 @@
       "patterns": [
         {
           "name": "comment.line.double-slash.kith",
-          "match": "//.*$"
+          "match": "\\.//.*$"
         },
         {
           "name": "comment.block.kith",
@@ -40,7 +40,7 @@
     },
     "directive": {
       "name": "keyword.control.directive.kith",
-      "match": "^\\s*(#use)\\b",
+      "match": "^\\s*(#(?:[A-Za-z_][A-Za-z0-9_]*|\"[^\"]*\"))",
       "captures": { "1": { "name": "keyword.control.import.kith" } }
     },
     "keywords": {

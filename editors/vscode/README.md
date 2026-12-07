@@ -2,7 +2,7 @@
 
 Syntax highlighting for `.kth` files: keywords, strings with interpolation
 and format specs, numbers (decimal, hex, binary, and the `_ms`/`_s`/`_ns`
-timer suffixes), comments (`//` and nested `/* */`), enum members
+timer suffixes), comments (`.//` and nested `/* */`), enum members
 (`Color.Red`), function calls, built-in modules and functions (`output.`,
 `string.`, `math.`, `color`, ...), and bracket/comment editor behavior
 including folding, auto-closing pairs and comment continuation.

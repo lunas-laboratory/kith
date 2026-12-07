@@ -11,7 +11,7 @@
 - Pointer types and a clearer memory model.
 - Free more values automatically: items replaced through function parameters
   or inside maps of lists, and top-level variables used by functions.
-- Packages and visibility on top of `#use "file.kth"`.
+- Packages and visibility on top of `#"file.kth"`.
 - `together` for `while` and C-style loops, and `break` in a `together` loop.
 - `together` writes one more level deep, such as `cubes[y][x][z] = v`.
 - A parallel merge for the maps of a `together` loop.

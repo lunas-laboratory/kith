@@ -141,6 +141,19 @@ Token Lexer::number() {
     std::string clean = digits(isDecimalDigit);
     bool isFloat = false;
     if (peek() == '.' && isDecimalDigit(peek(1))) {
+        // 127.0.0.1 stays one host string; 1.5 stays a float.
+        std::size_t look = current_ + 1;
+        while (look < source_.size() && isDecimalDigit(source_[look])) ++look;
+        if (look < source_.size() && source_[look] == '.' && look + 1 < source_.size() &&
+            isDecimalDigit(source_[look + 1])) {
+            clean.push_back(advance());
+            clean += digits(isDecimalDigit);
+            while (peek() == '.' && isDecimalDigit(peek(1))) {
+                clean.push_back(advance());
+                clean += digits(isDecimalDigit);
+            }
+            return make(TokenKind::String, source_.substr(start, current_ - start), pos);
+        }
         isFloat = true;
         clean.push_back(advance());
         clean += digits(isDecimalDigit);
@@ -275,54 +288,67 @@ std::vector<Token> Lexer::scan() {
             tokens.push_back(make(TokenKind::Newline, "\\n", pos));
             continue;
         }
-        if (c == '/' && peek(1) == '/') { skipComment(); continue; }
+        if (c == '.' && peek(1) == '/' && peek(2) == '/') {
+            advance();
+            skipComment();
+            continue;
+        }
         if (c == '/' && peek(1) == '*') { skipBlockComment(); continue; }
         if (c == '#') {
+            // Like C++ #include, but the name comes right after #: #net, #process, #"./x.kth"
             const SourcePos directivePos{file_, baseLine_ + line_ - 1,
                 line_ == 1 ? baseColumn_ + column_ - 1 : column_};
-            const std::size_t start = current_;
-            while (peek() != '\0' && peek() != '\n') advance();
-            std::string directive = source_.substr(start, current_ - start);
-            while (!directive.empty() && std::isspace(static_cast<unsigned char>(directive.back())))
-                directive.pop_back();
-            std::size_t first = directive.find_first_not_of(" \t");
-            if (first != std::string::npos) directive.erase(0, first);
-            else directive.clear();
-
-            const std::string prefix = "#use";
-            const bool isUse = directive.rfind(prefix, 0) == 0 &&
-                (directive.size() == prefix.size() ||
-                 std::isspace(static_cast<unsigned char>(directive[prefix.size()])));
-            if (!isUse) {
-                diagnostics_.error(directivePos, "K008", "Unknown compiler directive.",
-                    "Declare a module with #use <module> or #use \"file.kth\".");
+            advance();
+            while (peek() == ' ' || peek() == '\t') advance();
+            if (peek() == '\0' || peek() == '\n') {
+                diagnostics_.error(directivePos, "K009",
+                    "Expected a module name or file path after #.",
+                    "Write #process, #draw, #net, or #\"./math.kth\".");
                 continue;
             }
-            std::string module = directive.size() > prefix.size()
-                ? directive.substr(prefix.size()) : std::string();
-            std::size_t moduleStart = module.find_first_not_of(" \t");
-            module = moduleStart == std::string::npos ? std::string() : module.substr(moduleStart);
-            if (module.empty()) {
-                diagnostics_.error(directivePos, "K009", "Expected a module name or file path after #use.",
-                    "Write #use process, #use draw, or #use \"./math.kth\".");
-                continue;
-            }
-            Token token = make(TokenKind::Directive, module, directivePos);
-            if (!module.empty() && module.front() == '"') {
-                if (module.size() < 2 || module.back() != '"') {
+            Token token = make(TokenKind::Directive, "", directivePos);
+            if (peek() == '"') {
+                advance();
+                std::string path;
+                while (peek() != '\0' && peek() != '\n' && peek() != '"') path.push_back(advance());
+                if (peek() != '"') {
                     diagnostics_.error(directivePos, "K011",
-                        "Unclosed file path in #use directive.",
-                        "Write #use \"./math.kth\" with matching quotes.");
+                        "Unclosed file path in # directive.",
+                        "Write #\"./math.kth\" with matching quotes.");
+                    while (peek() != '\0' && peek() != '\n') advance();
                     continue;
                 }
-                token.text = module.substr(1, module.size() - 2);
+                advance();
+                while (peek() == ' ' || peek() == '\t' || peek() == '\r') advance();
+                if (peek() != '\0' && peek() != '\n') {
+                    diagnostics_.error(directivePos, "K008", "Unexpected text after # path.",
+                        "Write #\"./math.kth\" alone on the line.");
+                    while (peek() != '\0' && peek() != '\n') advance();
+                    continue;
+                }
+                if (path.empty()) {
+                    diagnostics_.error(directivePos, "K011",
+                        "Empty file path in # directive.",
+                        "Write #\"./math.kth\".");
+                    continue;
+                }
+                token.text = std::move(path);
                 token.integer = 1;
-                if (token.text.empty()) {
-                    diagnostics_.error(directivePos, "K011",
-                        "Empty file path in #use directive.",
-                        "Write #use \"./math.kth\".");
+            } else if (std::isalpha(static_cast<unsigned char>(peek())) || peek() == '_') {
+                while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_')
+                    token.text.push_back(advance());
+                while (peek() == ' ' || peek() == '\t' || peek() == '\r') advance();
+                if (peek() != '\0' && peek() != '\n') {
+                    diagnostics_.error(directivePos, "K008", "Unexpected text after #" + token.text + ".",
+                        "Write #" + token.text + " alone on the line.");
+                    while (peek() != '\0' && peek() != '\n') advance();
                     continue;
                 }
+            } else {
+                diagnostics_.error(directivePos, "K008", "Unknown compiler directive.",
+                    "Write #process, #draw, #net, or #\"./math.kth\".");
+                while (peek() != '\0' && peek() != '\n') advance();
+                continue;
             }
             tokens.push_back(std::move(token));
             continue;

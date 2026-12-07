@@ -2,7 +2,7 @@
 
 ## Compilation pipeline
 
-1. **Load sources** — read the entry `.kth` file and every `#use "file.kth"` it transitively requests, resolve paths relative to the importer, detect cycles, and merge into one `Program`.
+1. **Load sources** — read the entry `.kth` file and every `#"file.kth"` it transitively requests, resolve paths relative to the importer, detect cycles, and merge into one `Program`.
 2. **Lex** — produce tokens with file, line and column information per loaded source.
 3. **Parse** — build an owned AST using a recursive-descent parser. Arithmetic precedence is handled separately from statements. Only the entry file may contain top-level statements or `main`. Convenience syntax is lowered here so the later phases and both backends never see it: `x op= v` becomes `x = x op v`, `match` becomes a temporary plus an `if`/`elif` chain, and `for x in a` becomes an index loop. A function inside a struct becomes an ordinary function named `Struct.method` with `self` as its first parameter, `value.method(...)` becomes a call that the analyzer resolves later, an enum becomes one program constant per member, and `{value:spec}` in a string becomes an internal `_kith.format` call.
 4. **Resolve constants** — fold every program constant (top-level `fixed` with a literal-only value, and enum members, from any file) and substitute the literal at each use (`semantic/constants.cpp`). Default values of parameters and fields are checked to be constant here, and `Enum.name(value)` gets its function.
@@ -148,7 +148,7 @@ generated twice: a check at the start runs the plain copy when they do.
 - In MASM, never pass an out-pointer into the callee's 32-byte shadow area (`[rsp]`–`[rsp+18h]` after the reserving `sub`): the callee owns that space and may clobber it. Route out-params through frame temps (`[rbp-x]`) or `[rsp+20h]` and above.
 - Inline x87 assembly must carry the `inteldialect` keyword (clang parses inline asm as AT&T otherwise).
 - The Windows prelude defines its own `memset`/`memcpy` (`nobuiltin`, plain loops) so optimizer-synthesized memory calls resolve locally instead of dragging in CRT objects that need more CRT symbols.
-- With `#use process` active, the generated program also contains process helpers that wrap `OpenProcess`, `CreateToolhelp32Snapshot`, `K32EnumProcessModules`, `K32GetModuleBaseNameA`, `K32GetModuleInformation`, `ReadProcessMemory`, `WriteProcessMemory` and `CloseHandle`, plus a 64 slot handle table that maps integer handle indexes to native handles. On Linux, `semantic/linux_memory.cpp` supplies the same functions, written in Kith on top of `_kith.syscall` (x86-64 numbers). Its handle table stores a pidfd per process. `memory.info` reads `/proc/self/maps` through `mmap`, never the heap, because heap pages may be read-only at that moment.
+- With `#process` active, the generated program also contains process helpers that wrap `OpenProcess`, `CreateToolhelp32Snapshot`, `K32EnumProcessModules`, `K32GetModuleBaseNameA`, `K32GetModuleInformation`, `ReadProcessMemory`, `WriteProcessMemory` and `CloseHandle`, plus a 64 slot handle table that maps integer handle indexes to native handles. On Linux, `semantic/linux_memory.cpp` supplies the same functions, written in Kith on top of `_kith.syscall` (x86-64 numbers). Its handle table stores a pidfd per process. `memory.info` reads `/proc/self/maps` through `mmap`, never the heap, because heap pages may be read-only at that moment.
 
 ## Performance approach
 

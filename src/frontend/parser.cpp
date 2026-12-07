@@ -163,11 +163,12 @@ Program Parser::parse(bool allowEntry) {
             const Token directive = tokens_[current_++];
             if (directive.integer == 1) {
                 program.imports.push_back(SourceImport{directive.text, directive.pos});
-            } else if (directive.text == "process" || directive.text == "draw") {
+            } else if (directive.text == "process" || directive.text == "draw" ||
+                       directive.text == "net") {
                 program.modules[directive.text] = true;
             } else {
                 diagnostics_.error(directive.pos, "K010", "Unknown module '" + directive.text + "'.",
-                                   "Supported modules are process and draw, or #use \"file.kth\".");
+                                   "Supported modules are process, draw and net, or #\"./file.kth\".");
             }
             skipNewlines();
             continue;
@@ -562,6 +563,17 @@ StmtPtr Parser::parseSimpleStatement() {
         auto value = parseExpression();
         if (assign.kind == TokenKind::CompoundAssign)
             value = makeBinary(assign.text, makeName(name.text, name.pos), std::move(value), assign.pos);
+        else if (value && value->kind == Expr::Kind::Call && value->text == "net.scan") {
+            skipNewlines();
+            if (!check(TokenKind::LeftBrace)) {
+                diagnostics_.error(peek().pos, "K101",
+                    "net.scan needs a block for each open port.",
+                    "Write open = net.scan(host, ports, together) { output.line(\"open: {port}\") }.");
+                return makeAssign(name.text, std::move(value), name.pos);
+            }
+            consume(TokenKind::LeftBrace, "Expected { after net.scan(...).");
+            return expandNetScan(name.text, std::move(value), parseBlock());
+        }
         return makeAssign(name.text, std::move(value), name.pos);
     }
     if (looksLikeTargetAssign()) {
@@ -782,9 +794,11 @@ StmtPtr Parser::parseFor() {
 
     if (statement->initializer && statement->initializer->kind == Stmt::Kind::Assign &&
         statement->initializer->target == nullptr && !statement->initializer->name.empty() &&
-        check(TokenKind::Identifier) && peek().text == "to") {
+        check(TokenKind::Identifier) &&
+        (peek().text == "to" || peek().text == "through")) {
         const std::string name = statement->initializer->name;
         const SourcePos namePos = statement->initializer->pos;
+        const bool inclusive = peek().text == "through";
         ++current_;
         skipNewlines();
         auto endExpression = parseExpression();
@@ -793,7 +807,7 @@ StmtPtr Parser::parseFor() {
         auto condition = std::make_unique<Expr>();
         condition->kind = Expr::Kind::Binary;
         condition->pos = namePos;
-        condition->text = "<";
+        condition->text = inclusive ? "<=" : "<";
         condition->left = std::make_unique<Expr>();
         condition->left->kind = Expr::Kind::Name;
         condition->left->pos = namePos;
@@ -828,8 +842,9 @@ StmtPtr Parser::parseFor() {
 
     if (!match(TokenKind::Semicolon)) {
         diagnostics_.error(peek().pos, "K249",
-            "for expects 'to' or ';' after the initializer.",
-            "Write for i = 0 to n { ... } or for i = 0; i < n; i = i + 1 { ... }.");
+            "for expects 'to', 'through', or ';' after the initializer.",
+            "Write for i = 0 to n { ... }, for i = 1 through 10 { ... }, or "
+            "for i = 0; i < n; i = i + 1 { ... }.");
         return statement;
     }
     skipNewlines();
@@ -892,6 +907,99 @@ StmtPtr Parser::makeCountedLoop(const std::string& counter, ExprPtr limit, Sourc
     loop->step = makeAssign(counter,
         makeBinary("+", makeName(counter, pos), makeInteger(1, pos), pos), pos);
     return loop;
+}
+
+ExprPtr Parser::makeCall(std::string name, std::vector<ExprPtr> arguments, SourcePos pos) const {
+    auto expression = std::make_unique<Expr>();
+    expression->kind = Expr::Kind::Call;
+    expression->pos = pos;
+    expression->text = std::move(name);
+    expression->arguments = std::move(arguments);
+    return expression;
+}
+
+StmtPtr Parser::expandNetScan(std::string result, ExprPtr call, std::vector<StmtPtr> body) {
+    const SourcePos pos = call->pos;
+    if (call->arguments.size() < 2 || call->arguments.size() > 3) {
+        diagnostics_.error(pos, "K207",
+            "net.scan expects net.scan(hosts, ports) or net.scan(hosts, ports, together).",
+            "Write open = net.scan(host, ports, together) { ... }.");
+    }
+    bool together = false;
+    if (call->arguments.size() == 3) {
+        if (!call->arguments[2] || call->arguments[2]->kind != Expr::Kind::Name ||
+            call->arguments[2]->text != "together") {
+            diagnostics_.error(call->arguments.size() == 3 && call->arguments[2]
+                                   ? call->arguments[2]->pos : pos,
+                "K218", "net.scan's third argument must be together.",
+                "Write net.scan(host, ports, together) { ... }.");
+        } else {
+            together = true;
+        }
+    }
+
+    const int id = nextSynthetic_++;
+    const std::string hostsName = "_kith_scan_hosts_" + std::to_string(id);
+    const std::string portsName = "_kith_scan_ports_" + std::to_string(id);
+    const std::string openName = "_kith_scan_open_" + std::to_string(id);
+    const std::string hostItem = "_kith_scan_h_" + std::to_string(id);
+    const std::string idxName = "_kith_scan_i_" + std::to_string(id);
+
+    auto empty = std::make_unique<Expr>();
+    empty->kind = Expr::Kind::ArrayLiteral;
+    empty->pos = pos;
+
+    auto block = std::make_unique<Stmt>();
+    block->kind = Stmt::Kind::Block;
+    block->pos = pos;
+    block->body.push_back(makeAssign(hostsName, std::move(call->arguments[0]), pos));
+    block->body.push_back(makeAssign(portsName, std::move(call->arguments[1]), pos));
+    block->body.push_back(makeAssign(openName, std::move(empty), pos));
+
+    auto hostsLength = std::make_unique<Expr>();
+    hostsLength->kind = Expr::Kind::Member;
+    hostsLength->pos = pos;
+    hostsLength->text = "length";
+    hostsLength->left = makeName(hostsName, pos);
+
+    auto hostLoop = makeCountedLoop(idxName, std::move(hostsLength), pos);
+    hostLoop->body.push_back(makeAssign(hostItem,
+        makeIndex(makeName(hostsName, pos), makeName(idxName, pos), pos), pos));
+
+    auto portLoop = std::make_unique<Stmt>();
+    portLoop->kind = Stmt::Kind::For;
+    portLoop->pos = pos;
+    portLoop->together = together;
+    portLoop->initializer = makeAssign("port",
+        makeIndex(makeName(portsName, pos), makeInteger(0, pos), pos), pos);
+    portLoop->expression = makeBinary("<=", makeName("port", pos),
+        makeIndex(makeName(portsName, pos), makeInteger(1, pos), pos), pos);
+    portLoop->step = makeAssign("port",
+        makeBinary("+", makeName("port", pos), makeInteger(1, pos), pos), pos);
+
+    std::vector<ExprPtr> openArgs;
+    openArgs.push_back(makeName(hostItem, pos));
+    openArgs.push_back(makeName("port", pos));
+    auto openTest = makeCall("net.open", std::move(openArgs), pos);
+
+    auto whenOpen = std::make_unique<Stmt>();
+    whenOpen->kind = Stmt::Kind::If;
+    whenOpen->pos = pos;
+    Branch branch;
+    branch.condition = std::move(openTest);
+    for (auto& statement : body) branch.body.push_back(std::move(statement));
+    std::vector<ExprPtr> pushArgs;
+    pushArgs.push_back(makeName(openName, pos));
+    pushArgs.push_back(makeName("port", pos));
+    branch.body.push_back(makeAssign(openName,
+        makeCall("array.push", std::move(pushArgs), pos), pos));
+    whenOpen->branches.push_back(std::move(branch));
+
+    portLoop->body.push_back(std::move(whenOpen));
+    hostLoop->body.push_back(std::move(portLoop));
+    block->body.push_back(std::move(hostLoop));
+    block->body.push_back(makeAssign(std::move(result), makeName(openName, pos), pos));
+    return block;
 }
 
 StmtPtr Parser::parseGlobal() {
@@ -1025,14 +1133,33 @@ int Parser::precedence(TokenKind kind) const {
 
 ExprPtr Parser::parseExpression(int minimumPrecedence) {
     auto left = parseUnary();
-    while (precedence(peek().kind) >= minimumPrecedence) {
+    while (true) {
+        const Token& token = peek();
+        int level = precedence(token.kind);
+        std::string op = token.text;
+        // Everyday words for comparisons: a less b, a more b, a at_most b, a at_least b.
+        if (level == 0 && token.kind == TokenKind::Identifier) {
+            if (token.text == "less") {
+                level = 3;
+                op = "<";
+            } else if (token.text == "more") {
+                level = 3;
+                op = ">";
+            } else if (token.text == "at_most") {
+                level = 3;
+                op = "<=";
+            } else if (token.text == "at_least") {
+                level = 3;
+                op = ">=";
+            }
+        }
+        if (level < minimumPrecedence) break;
         const Token operation = tokens_[current_++];
-        const int nextPrecedence = precedence(operation.kind) + 1;
-        auto right = parseExpression(nextPrecedence);
+        auto right = parseExpression(level + 1);
         auto expression = std::make_unique<Expr>();
         expression->kind = Expr::Kind::Binary;
         expression->pos = operation.pos;
-        expression->text = operation.text;
+        expression->text = op;
         expression->left = std::move(left);
         expression->right = std::move(right);
         left = std::move(expression);
@@ -1177,7 +1304,7 @@ ExprPtr Parser::parsePrimary() {
             auto access = std::make_unique<Expr>();
             access->kind = Expr::Kind::Member;
             access->pos = member.pos;
-            access->text = member.text;
+            access->text = member.text == "len" ? "length" : member.text;
             access->left = std::move(expression);
             expression = std::move(access);
             continue;

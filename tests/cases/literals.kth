@@ -1,4 +1,4 @@
-#use "./literals_shared.kth"
+#"./literals_shared.kth"
 
 fixed MB = KB * KB
 fixed NAME = "kith"

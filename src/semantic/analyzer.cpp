@@ -235,10 +235,14 @@ bool Analyzer::intrinsic(const std::string& name, std::size_t& arity) const {
         arity = 0;
         return true;
     }
-    if (name == "sys.args" || name == "sys.exec" || name == "os.run" || name == "os.output" || name == "_kith.fail" || name == "net.resolve" ||
+    if (name == "sys.exec" || name == "os.run" || name == "os.output" || name == "_kith.fail" || name == "net.resolve" ||
         name == "net.recv" || name == "net.close" || name == "net.listen" ||
         name == "net.accept" || name == "sys.open") {
         arity = 1;
+        return true;
+    }
+    if (name == "sys.int" || name == "arg" || name == "net.open" || name == "net.ports") {
+        arity = 2;
         return true;
     }
     if (name == "net.connect" || name == "net.send" || name == "net.reply") {
@@ -520,6 +524,15 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
                 return expression.type = ValueType::Integer;
             if (expression.text == "sys.args")
                 return expression.type = ValueType::String;
+            if (expression.text == "sys.int")
+                return expression.type = ValueType::Integer;
+            if (expression.text == "arg") {
+                if (!arguments.empty() && arguments.size() >= 2 &&
+                    (arguments[1] == ValueType::String ||
+                     expression.arguments[1]->kind == Expr::Kind::String))
+                    return expression.type = ValueType::String;
+                return expression.type = ValueType::Integer;
+            }
             if (expression.text == "output.line" || expression.text == "output.write" ||
                 expression.text == "output.error" ||
                 expression.text == "sleep" || expression.text == "memory.free" ||
@@ -565,8 +578,13 @@ Type Analyzer::inferExpression(Function& function, Expr& expression) {
                 return expression.type = ValueType::Integer;
             if (expression.text == "net.resolve" || expression.text == "net.recv")
                 return expression.type = ValueType::String;
-            if (expression.text == "net.connect" || expression.text == "net.send" ||
-                expression.text == "net.reply" || expression.text == "net.close" || expression.text == "net.listen" ||
+            if (expression.text == "net.host")
+                return makeList(expression, ValueType::String);
+            if (expression.text == "net.ports")
+                return makeList(expression, ValueType::Integer);
+            if (expression.text == "net.connect" || expression.text == "net.open" ||
+                expression.text == "net.send" || expression.text == "net.reply" ||
+                expression.text == "net.close" || expression.text == "net.listen" ||
                 expression.text == "net.accept")
                 return expression.type = ValueType::Integer;
             if (expression.text == "file.lines" ||
@@ -1141,6 +1159,42 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                 checkExpression(function, *argument, initialized);
             return;
         }
+        if (expression.text == "sys.args") {
+            if (expression.arguments.size() != 1 && expression.arguments.size() != 2)
+                diagnostics_.error(expression.pos, "K207",
+                    "sys.args expects sys.args(index) or sys.args(index, default).",
+                    "Write sys.args(1) or sys.args(1, \"host\").");
+            else {
+                if (expression.arguments.front()->type != ValueType::Unknown &&
+                    !isNumber(expression.arguments.front()->type))
+                    diagnostics_.error(expression.pos, "K218",
+                        "sys.args expects a numeric argument index.",
+                        "Pass an argument position starting at 0, for example sys.args(1).");
+                if (expression.arguments.size() == 2 &&
+                    expression.arguments[1]->type != ValueType::Unknown &&
+                    expression.arguments[1]->type != ValueType::String)
+                    diagnostics_.error(expression.pos, "K246",
+                        "sys.args default must be text.",
+                        "Write sys.args(1, \"127.0.0.1\").");
+            }
+            for (const auto& argument : expression.arguments)
+                checkExpression(function, *argument, initialized);
+            return;
+        }
+        if (expression.text == "net.host") {
+            if (expression.arguments.empty())
+                diagnostics_.error(expression.pos, "K207",
+                    "net.host expects at least one host.",
+                    "Write net.host(127.0.0.1) or net.host(127.0.0.1, 10.0.0.1).");
+            for (const auto& argument : expression.arguments) {
+                if (argument->type != ValueType::Unknown && argument->type != ValueType::String)
+                    diagnostics_.error(argument->pos, "K246",
+                        "net.host expects host names as text.",
+                        "Write net.host(127.0.0.1) or net.host(\"example.com\").");
+                checkExpression(function, *argument, initialized);
+            }
+            return;
+        }
         if (expression.text == "array.push" || expression.text == "array.pop" ||
             expression.text == "array.concat") {
             const std::size_t want = expression.text == "array.pop" ? 1 : 2;
@@ -1236,7 +1290,7 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                         drawCall.op == BuiltinOp::DrawLoadMatrix) && !processModuleActive_) {
                 diagnostics_.error(expression.pos, "K233",
                     expression.text + " requires the process module.",
-                    "Add #use process and pass a handle from open(...).");
+                    "Add #process and pass a handle from open(...).");
             }
         } else if (intrinsic(expression.text, expectedArity)) {
             const bool validProtectionArity = expression.text == "memory.protect" &&
@@ -1253,16 +1307,16 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
                 if ((expression.text == "read" || expression.text == "write") &&
                     !processModuleActive_)
                     diagnostics_.error(expression.pos, "K235",
-                        expression.text + " needs an array or #use process.",
-                        "Pass an array as the first argument, or add #use process for memory reads.");
+                        expression.text + " needs an array or #process.",
+                        "Pass an array as the first argument, or add #process for memory reads.");
                 else if (isProcessBuiltinName(expression.text))
                     diagnostics_.error(expression.pos, "K229",
                         "'" + expression.text + "' requires the process module.",
-                        "Add #use process at the top of the file to use process functions.");
+                        "Add #process at the top of the file to use process functions.");
                 else if (isDrawBuiltinName(expression.text))
                     diagnostics_.error(expression.pos, "K231",
                         "'" + expression.text + "' requires the draw module.",
-                        "Add #use draw at the top of the file to use draw and color.");
+                        "Add #draw at the top of the file to use draw and color.");
                 else
                     diagnostics_.error(expression.pos, "K209", "Unknown function '" + expression.text + "'.",
                                        "Check the function spelling or declare the function.");
@@ -1458,7 +1512,7 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             if (!processModuleActive_)
                 diagnostics_.error(expression.pos, "K229",
                     "'memory.find' requires the process module.",
-                    "Add #use process at the top of the file to use process functions.");
+                    "Add #process at the top of the file to use process functions.");
             if (!expression.arguments.empty() &&
                 expression.arguments.front()->type != ValueType::Unknown &&
                 expression.arguments.front()->type != ValueType::Integer)
@@ -1491,12 +1545,40 @@ void Analyzer::checkExpression(Function& function, const Expr& expression, const
             diagnostics_.error(expression.pos, "K246",
                 "memory.write_string expects text as its second argument.",
                 "Pass a Kith string to copy into raw memory.");
-        if (expression.text == "sys.args" && !expression.arguments.empty() &&
-            expression.arguments.front()->type != ValueType::Unknown &&
-            !isNumber(expression.arguments.front()->type))
-            diagnostics_.error(expression.pos, "K218",
-                "sys.args expects a numeric argument index.",
-                "Pass an argument position starting at 0, for example sys.args(1).");
+        if ((expression.text == "sys.int" || expression.text == "arg") &&
+            expression.arguments.size() >= 2) {
+            if (expression.arguments.front()->type != ValueType::Unknown &&
+                !isNumber(expression.arguments.front()->type))
+                diagnostics_.error(expression.pos, "K218",
+                    expression.text + " expects a numeric argument index.",
+                    "Pass an argument position starting at 0, for example " +
+                        expression.text + "(2, 1).");
+            if (expression.text == "sys.int" &&
+                expression.arguments[1]->type != ValueType::Unknown &&
+                !isNumber(expression.arguments[1]->type))
+                diagnostics_.error(expression.pos, "K218",
+                    "sys.int expects a numeric default.",
+                    "Write sys.int(2, 1).");
+            if (expression.text == "arg" &&
+                expression.arguments[1]->type != ValueType::Unknown &&
+                expression.arguments[1]->type != ValueType::String &&
+                !isNumber(expression.arguments[1]->type))
+                diagnostics_.error(expression.pos, "K218",
+                    "arg expects a text or number default.",
+                    "Write arg(1, \"host\") or arg(2, 80).");
+        }
+        if (expression.text == "net.open" && expression.arguments.size() >= 2) {
+            if (expression.arguments.front()->type != ValueType::Unknown &&
+                expression.arguments.front()->type != ValueType::String)
+                diagnostics_.error(expression.pos, "K246",
+                    "net.open expects a host name string first.",
+                    "Pass a host such as \"127.0.0.1\".");
+            if (expression.arguments[1]->type != ValueType::Unknown &&
+                !isNumber(expression.arguments[1]->type))
+                diagnostics_.error(expression.pos, "K218",
+                    "net.open expects a numeric port as its second argument.",
+                    "Pass a port number such as 80.");
+        }
         if (expression.text == "env.get" && !expression.arguments.empty() &&
             expression.arguments.front()->type != ValueType::Unknown &&
             expression.arguments.front()->type != ValueType::String)

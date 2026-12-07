@@ -27,19 +27,19 @@ x = 0b12
 x = 1
 
 === K009
-#use
+#
 x = 1
 
 === K010
-#use nothing
+#nothing
 x = 1
 
 === K011
-#use "file.kth
+#"file.kth
 x = 1
 
 === K011
-#use ""
+#""
 x = 1
 
 === K012
@@ -88,7 +88,7 @@ struct P {
 x = 1
 
 === K115
-#use "./part.kth"
+#"./part.kth"
 x = 1
 --- part.kth
 func main() {
@@ -96,22 +96,22 @@ func main() {
 }
 
 === K116
-#use "./part.kth"
+#"./part.kth"
 x = 1
 --- part.kth
 y = 1
 
 === K117
-#use "./part.kth"
+#"./part.kth"
 x = 1
 --- part.kth
-#use "./main.kth"
+#"./main.kth"
 func f() {
     return 1
 }
 
 === K118
-#use "./missing.kth"
+#"./missing.kth"
 x = 1
 
 === K119
@@ -140,7 +140,7 @@ match x {
 }
 
 === K123
-#use "./part.kth"
+#"./part.kth"
 x = 1
 --- part.kth
 fixed A = sys.cpu()
@@ -268,11 +268,11 @@ p = memory.allocate(8)
 memory.protect(p, 8, noaccess, execute)
 
 === K226
-#use process
+#process
 x = open("a", "b")
 
 === K227
-#use process
+#process
 x = close("a")
 
 === K227
@@ -281,25 +281,25 @@ while "text" {
 }
 
 === K228
-#use process
+#process
 x = open(5)
 
 === K229
 x = open("game")
 
 === K230
-#use draw
+#draw
 x = color(1, 2)
 
 === K231
 x = color(1, 2, 3)
 
 === K232
-#use draw
+#draw
 draw.target(5)
 
 === K233
-#use draw
+#draw
 draw.attach(1)
 
 === K234

@@ -44,6 +44,7 @@ private:
     bool matchTogether();
     void rejectTogether();
     StmtPtr makeCountedLoop(const std::string& counter, ExprPtr limit, SourcePos pos) const;
+    StmtPtr expandNetScan(std::string result, ExprPtr call, std::vector<StmtPtr> body);
     StmtPtr parseMatch();
     StmtPtr parseGlobal();
     StmtPtr parseFree();
@@ -51,6 +52,7 @@ private:
     ExprPtr makeInteger(std::int64_t value, SourcePos pos) const;
     ExprPtr makeBinary(std::string op, ExprPtr left, ExprPtr right, SourcePos pos) const;
     ExprPtr makeIndex(ExprPtr array, ExprPtr index, SourcePos pos) const;
+    ExprPtr makeCall(std::string name, std::vector<ExprPtr> arguments, SourcePos pos) const;
     StmtPtr makeAssign(std::string name, ExprPtr value, SourcePos pos) const;
     ExprPtr parseExpression(int minimumPrecedence = 1);
     ExprPtr parseUnary();

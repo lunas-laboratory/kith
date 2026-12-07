@@ -1,5 +1,5 @@
-#use process
-#use draw
+#process
+#draw
 
 tint = color(0x00FF00)
 other = draw.color(1, 2, 3, 128)

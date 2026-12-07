@@ -150,7 +150,8 @@ std::string EffectTable::blockedBuiltin(const Expr& call) const {
 
 bool EffectTable::waitingBuiltin(const Expr& call) const {
     static const NameSet waiting = {
-        "sleep", "net.connect", "net.send", "net.recv", "net.reply", "net.accept", "net.resolve"
+        "sleep", "net.connect", "net.open", "net.send", "net.recv", "net.reply", "net.accept",
+        "net.resolve"
     };
     return waiting.count(call.text) != 0;
 }

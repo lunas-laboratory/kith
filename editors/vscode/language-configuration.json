@@ -1,6 +1,6 @@
 {
   "comments": {
-    "lineComment": "//",
+    "lineComment": ".//",
     "blockComment": ["/*", "*/"]
   },
   "brackets": [
@@ -44,8 +44,8 @@
       }
     },
     {
-      "beforeText": "^\\s*//",
-      "action": { "indent": "none", "appendText": "// " }
+      "beforeText": "^\\s*\\.//",
+      "action": { "indent": "none", "appendText": ".// " }
     },
     {
       "beforeText": "^\\s*/\\*.*\\*/\\s*$",
