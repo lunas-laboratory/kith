@@ -1,4 +1,5 @@
 #include "parser.hpp"
+#include "ast_walk.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -514,6 +515,11 @@ std::vector<StmtPtr> Parser::parseBlock() {
 }
 
 StmtPtr Parser::parseStatement() {
+    if (check(TokenKind::Identifier) && peek().text == "attempt" &&
+        peek(1).kind == TokenKind::LeftBrace) {
+        ++current_;
+        return parseAttempt();
+    }
     if (match(TokenKind::If)) return parseIf();
     if (match(TokenKind::While)) return parseWhile();
     if (match(TokenKind::For)) return parseFor();
@@ -651,6 +657,53 @@ bool Parser::containsCall(const Expr& expression) const {
     for (const auto& argument : expression.arguments)
         if (containsCall(*argument)) return true;
     return false;
+}
+
+StmtPtr Parser::parseAttempt() {
+    auto statement = std::make_unique<Stmt>();
+    statement->kind = Stmt::Kind::If;
+    statement->attempt = true;
+    statement->pos = tokens_[current_ - 1].pos;
+    consume(TokenKind::LeftBrace, "Expected { after attempt.");
+    Branch body;
+    auto probe = std::make_unique<Expr>();
+    probe->kind = Expr::Kind::Call;
+    probe->text = "_kith.attempting";
+    probe->pos = statement->pos;
+    body.condition = std::move(probe);
+    body.body = parseBlock();
+    statement->branches.push_back(std::move(body));
+    skipNewlines();
+    if (!check(TokenKind::Identifier) || peek().text != "fail" ||
+        peek(1).kind != TokenKind::LeftBrace) {
+        diagnostics_.error(peek().pos, "K275", "An attempt block needs a fail block after it.",
+                           "Write attempt { ... } fail { ... }, and use why in the fail block "
+                           "to see what went wrong.");
+        return statement;
+    }
+    const SourcePos failPos = peek().pos;
+    current_ += 2;
+    std::vector<StmtPtr> handler = parseBlock();
+    const std::string why = "_kith_why_" + std::to_string(failPos.line) + "_" +
+        std::to_string(failPos.column);
+    bool asksWhy = false;
+    visitAllExpressions(handler, [&](const Expr& part) {
+        if (part.kind != Expr::Kind::Name || part.text != "why") return;
+        const_cast<Expr&>(part).text = why;
+        asksWhy = true;
+    });
+    visitStatements(handler, [&](const Stmt& part) {
+        if (part.name == "why") const_cast<Stmt&>(part).name = why;
+    });
+    if (asksWhy) {
+        auto message = std::make_unique<Expr>();
+        message->kind = Expr::Kind::Call;
+        message->text = "_kith.why";
+        message->pos = failPos;
+        statement->elseBody.push_back(makeAssign(why, std::move(message), failPos));
+    }
+    for (auto& handled : handler) statement->elseBody.push_back(std::move(handled));
+    return statement;
 }
 
 StmtPtr Parser::parseIf() {

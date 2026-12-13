@@ -89,6 +89,19 @@ Invoke-KithCase "free"     -Expected @("grid: 6 r1c2", "names: a1 new c3", "ages
 Invoke-KithCase "together" -Expected @("primes: 17984", "best: 99 first: 35 last: 949", "shared list: 2 2 1", "i: 3",
                                        "maps: 996 997 999001 1000002 668 <2581", "one list: 601 1 135450",
                                        "grid: 10206 65 5 40068 4", "method push: 100 0 198", "nested: 1 431964")
+if ($Backend -ne "masm") {
+    Invoke-KithCase "attempt" -Expected @("sold 3 of 0", "skipped: not enough of item 1", "sold 1 of 2",
+        "skipped: not enough of item 0", "stock: 2 2 6 total 60",
+        "caught: list position 10 is outside the list of length 5", "after error: 3 0 0",
+        "after visit: 4 1 visit 6", "pay: ben cannot pay 50", "money: 70 35", "pick: 2 -1", "loop: 16",
+        "nested: outer at 12 now 0", "map: 0 36 1", "text: start 1.5", "big rolled back: 0",
+        "big kept: 50000 49999", "together: 3434992", "grid: 0 0", "deep: 104 5", "memory: 11")
+    $AttemptProgram = Join-Path $BuildDirectory "case-attempt.exe"
+    if ((Test-Path $AttemptProgram) -and ((& $AttemptProgram 2>&1 | Out-String).Contains("hidden"))) {
+        Write-Host "[FAIL] attempt (a failed attempt printed its output)" -ForegroundColor Red
+        $Failures++
+    }
+}
 
 $SingleSource = Join-Path $BuildDirectory "together_single.kth"
 $SingleProgram = Join-Path $BuildDirectory "together_single.exe"

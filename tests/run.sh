@@ -77,6 +77,16 @@ run_case passing "first: ada linus" "sum: 3.5" "point: 42 210" "labels: n0-n1-n2
 run_case together "primes: 17984" "best: 99 first: 35 last: 949" "shared list: 2 2 1" "i: 3" \
     "maps: 996 997 999001 1000002 668 <2581" "one list: 601 1 135450" "grid: 10206 65 5 40068 4" \
     "method push: 100 0 198" "nested: 1 431964"
+run_case attempt "sold 3 of 0" "skipped: not enough of item 1" "sold 1 of 2" \
+    "skipped: not enough of item 0" "stock: 2 2 6 total 60" \
+    "caught: list position 10 is outside the list of length 5" "after error: 3 0 0" \
+    "after visit: 4 1 visit 6" "pay: ben cannot pay 50" "money: 70 35" "pick: 2 -1" "loop: 16" \
+    "nested: outer at 12 now 0" "map: 0 36 1" "text: start 1.5" "big rolled back: 0" \
+    "big kept: 50000 49999" "together: 3434992" "grid: 0 0" "deep: 104 5" "memory: 11"
+if [ -x "$out/attempt" ] && "$out/attempt" 2>&1 | grep -q hidden; then
+    echo "[FAIL] attempt (a failed attempt printed its output)"
+    failures=$((failures + 1))
+fi
 
 single="$out/together_single.kth"
 sed 's/ together {/ {/' "$root/tests/cases/together.kth" >"$single"

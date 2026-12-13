@@ -9,7 +9,8 @@ New here? Start with [START.md](START.md). The core of the language is
 [File and console input](#file-and-console-input). The rest is for when you
 need it: [default and named arguments](#default-values-and-named-arguments),
 [methods](#methods), [enums](#enums), [formatting](#formatting-values),
-[`together` loops](#together-loops), [multi-file programs](#multi-file-programs),
+[`together` loops](#together-loops), [`attempt` blocks](#attempt-blocks),
+[multi-file programs](#multi-file-programs),
 [`match`](#match), [raw memory](#memory), and the `process` and `draw` modules.
 
 ## Comments
@@ -547,6 +548,107 @@ Without the option the program prints nothing extra.
   position outside a list, it prints the output of the rounds before the
   failing one and then the error of the earliest failing round, the same as
   a normal loop would. Rounds after it never print.
+
+## attempt blocks
+
+`attempt` runs a block as one step: either all of it happens, or none of it
+does.
+
+~~~kith
+for order in orders {
+    attempt {
+        stock[order.item] -= order.count
+        total += order.price * order.count
+        if stock[order.item] < 0 {
+            fail("only {stock[order.item] + order.count} left")
+        }
+        output.line("sold {order.count}")
+    } fail {
+        output.line("skipped: {why}")
+    }
+}
+~~~
+
+When something inside the block fails, Kith puts back everything the block
+changed and then runs the `fail` block. `why` holds the reason as text, such
+as `list position 10 is outside the list of length 5`. `why` exists only
+inside the `fail` block, and costs nothing when the block does not use it.
+
+A block fails when:
+
+- `fail(message)` is called, in the block or in any function it calls;
+- the program would stop with an error: a position outside a list or text,
+  a missing map key, division by zero, and every other error Kith checks
+  while running.
+
+`fail(message)` outside an `attempt` stops the program like any other error,
+with the file, line and column.
+
+### What is put back
+
+Everything the block changed, also through the functions it calls:
+
+- variables, including top-level variables changed with `global`;
+- list items, and lists that grew, shrank or changed order (`push`, `pop`,
+  `insert`, `sort`, `reverse`, `array.concat`);
+- map entries that were added, changed or removed;
+- struct fields;
+- text;
+- raw memory written with `memory.write`, `memory.copy`, `memory.fill` and
+  the other `memory.*` writes;
+- printed output: text from `output.line`, `output.error` and the other
+  printing calls is held back and only appears when the block finishes. A
+  failed block prints nothing.
+
+Memory the block allocated is freed, and memory it freed stays valid until
+the block has finished, so nothing leaks and nothing is freed twice.
+
+Not put back: files, the network, other processes, environment variables,
+time, `sleep` and random numbers. These leave the program, so Kith cannot
+take them back.
+
+### Leaving the block early
+
+`return`, `break` and `continue` inside an `attempt` block work as usual
+and keep the changes made so far:
+
+~~~kith
+func first_number(lines) {
+    for line in lines {
+        attempt {
+            return parse(line)
+        } fail {
+            continue
+        }
+    }
+    return 0
+}
+~~~
+
+### Nested blocks
+
+An `attempt` inside another one can fail on its own; the outer block goes on.
+If the outer block fails later, the inner block's changes are put back too,
+and its output never appears.
+
+### Together
+
+A `together` loop may use `attempt` in its rounds; each round fails or
+succeeds on its own. A `together` loop inside an `attempt` block runs as a
+normal loop, one round after another, so it can be put back.
+
+### Speed
+
+Code outside `attempt` runs at full speed: Kith compiles a second copy of the
+functions an `attempt` block calls, and only that copy records changes. An
+`attempt` that succeeds costs about 10 ns. Inside the block, the first change
+to a list item, field or other place in memory is recorded, which costs a few
+nanoseconds; changes to the block's own variables cost nothing. A failure
+costs well under a microsecond.
+
+Errors the processor reports, such as running out of stack or reading a bad
+raw memory address, still stop the program. `attempt` needs the native or
+LLVM backend.
 
 ## Expressions
 

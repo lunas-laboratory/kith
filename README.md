@@ -98,13 +98,31 @@ explanation. `docs/LANGUAGE.md` lists the few exceptions, such as the last
 digits of decimal sums. Loops that wait for the network get many more
 workers than CPU cores automatically.
 
+## Undo a whole block when something fails
+
+```kith
+attempt {
+    stock[item] -= count
+    total += price * count
+} fail {
+    output.line("skipped: {why}")
+}
+```
+
+If anything inside the block fails, from a wrong list position to a
+`fail("...")` deep in a called function, Kith puts back every change the
+block made: variables, lists, maps, struct fields and printed output. Then
+the `fail` block runs, with the reason in `why`. Code outside `attempt`
+blocks runs at full speed, and an `attempt` that succeeds costs about 10 ns.
+
 ## What exists
 
 Integers, floats, strings, arrays, maps and structs that can hold each other,
 struct methods, enums, functions with up to 32 parameters, default values and
 named arguments, automatic memory freeing without a garbage collector,
 program-wide constants, bitwise operators and compound assignment, `match`,
-parallel `together` loops, file and console I/O (buffered like C stdio),
+parallel `together` loops, `attempt` blocks that undo themselves on failure,
+file and console I/O (buffered like C stdio),
 string helpers and formatting, sorting and searching lists, math, memory
 access, `#` imports for splitting a program across files, an optional `process`
 module and a `draw` module, both for Windows and Linux.

@@ -56,6 +56,44 @@ std::string visibleRuntime(std::string text) {
 }
 }
 
+std::string LlvmEmitter::withAttempts(std::string text, bool runtime) const {
+    replaceAll(text, "call ptr @HeapAlloc(", "call ptr @kith_heap_alloc(");
+    replaceAll(text, "call ptr @HeapReAlloc(", "call ptr @kith_heap_realloc(");
+    replaceAll(text, "call i32 @HeapFree(", "call i32 @kith_heap_free(");
+    if (!runtime) return text;
+    const auto hook = [&](const std::string& header, const std::string& check) {
+        const std::string head = header + "entry:\n";
+        if (text.find(head) == std::string::npos) return;
+        replaceAll(text, head, header + "entry:\n"
+            "  %attempt.live = load atomic i32, ptr @kith_attempt_live monotonic, align 4\n"
+            "  %attempt.quiet = icmp eq i32 %attempt.live, 0\n"
+            "  br i1 %attempt.quiet, label %attempt.pass, label %attempt.check\n"
+            "attempt.check:\n" + check +
+            "attempt.pass:\n");
+    };
+    const std::string held =
+        "  %attempt.held = call i1 @kith_attempt_hold(i64 KIND, ptr %text, i64 %length)\n"
+        "  br i1 %attempt.held, label %attempt.done, label %attempt.pass\n"
+        "attempt.done:\n"
+        "  ret void\n";
+    const auto holding = [&](const std::string& kind) {
+        std::string check = held;
+        replaceAll(check, "KIND", kind);
+        return check;
+    };
+    hook("define internal void @kith_out_put(ptr %text, i64 %length) {\n", holding("0"));
+    hook("define internal void @kith_err_put(ptr %text, i64 %length) {\n", holding("1"));
+    hook("define internal void @kith_hold_output(ptr %context, i64 %kind, ptr %text, i64 %length) {\n",
+         holding("%kind"));
+    hook("define internal void @kith_fail(ptr %text) {\n",
+         "  call void @kith_attempt_fail(ptr %text)\n  br label %attempt.pass\n");
+    replaceAll(text, "done:\n  %left = call i32 @TlsSetValue(i32 %worker, ptr null)\n",
+               "done:\n  %attempt.state = load ptr, ptr %attempt.slot, align 8\n"
+               "  call void @kith_attempt_drop(ptr %attempt.state)\n"
+               "  %left = call i32 @TlsSetValue(i32 %worker, ptr null)\n");
+    return text + attemptRuntime();
+}
+
 std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
     functions_.str(""); functions_.clear();
     stringLabels_.clear();
@@ -96,6 +134,8 @@ std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {
         }
         for (const auto& definition : stringDefinitions_) out << definition;
         out << functions_.str();
+        if (out.str().find("@kith_attempt_run(") != std::string::npos)
+            return withAttempts(out.str(), false);
         return out.str();
     }
     out << "source_filename = \"kith-generated\"\n";
@@ -622,7 +662,10 @@ entry:
         << "!4 = !{!3, !3, i64 0}\n"
         << "!5 = !{!\"struct field\", !0, i64 0}\n"
         << "!6 = !{!5, !5, i64 0}\n";
-    return mode == EmitMode::Runtime ? visibleRuntime(out.str()) : out.str();
+    if (mode == EmitMode::Runtime) return visibleRuntime(withAttempts(out.str(), true));
+    if (functions_.str().find("@kith_attempt_run(") != std::string::npos)
+        return withAttempts(out.str(), true);
+    return out.str();
 }
 
 std::string LlvmEmitter::llvmType(ValueType type) const {
@@ -2145,6 +2188,87 @@ LlvmEmitter::Value LlvmEmitter::emitExpression(const Expr& expression) {
                 Value text = emitExpression(*expression.arguments[0]);
                 body_ << "  call void @kith_fail(ptr " << text.operand << ")\n";
                 return {"0", ValueType::Integer};
+            }
+            if (name == "_kith.attempt") {
+                Value frame = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @kith_attempt_run(ptr "
+                      << functionSymbol(expression.arguments[0]->text) << ", i64 "
+                      << frame.operand << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.attempt_word" || name == "_kith.attempt_byte") {
+                Value address = castValue(emitExpression(*expression.arguments[0]), ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @kith_" << name.substr(6) << "(i64 "
+                      << address.operand << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.attempt_slot") {
+                Value list = castValue(emitExpression(*expression.arguments[0]), ValueType::Array);
+                Value index = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @kith_attempt_slot(ptr " << list.operand
+                      << ", i64 " << index.operand << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.attempt_list") {
+                Value list = castValue(emitExpression(*expression.arguments[0]), ValueType::Array);
+                Value extra = castValue(emitExpression(*expression.arguments[1]), ValueType::Integer);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_attempt_list(ptr " << list.operand
+                      << ", i64 " << extra.operand << ")\n";
+                return {result, ValueType::Array};
+            }
+            if (name == "_kith.attempt_copy" || name == "_kith.attempt_clear" ||
+                name == "_kith.attempt_fill") {
+                std::string arguments;
+                for (std::size_t i = 0; i < expression.arguments.size(); ++i) {
+                    const ValueType kind = name == "_kith.attempt_copy" && i < 2
+                        ? ValueType::Pointer : (i == 0 ? ValueType::Pointer : ValueType::Integer);
+                    const Value value = castValue(emitExpression(*expression.arguments[i]), kind);
+                    arguments += std::string(i ? ", " : "") +
+                        (kind == ValueType::Pointer ? "ptr " : "i64 ") + value.operand;
+                }
+                const char* helper = name == "_kith.attempt_copy" ? "@kith_attempt_copy"
+                    : name == "_kith.attempt_clear" ? "@kith_attempt_clear" : "@kith_attempt_fill";
+                body_ << "  call void " << helper << "(" << arguments << ")\n";
+                return {"0", ValueType::Integer};
+            }
+            if (name == "_kith.attempt_write_string") {
+                Value destination = castValue(emitExpression(*expression.arguments[0]), ValueType::Pointer);
+                Value text = castValue(emitExpression(*expression.arguments[1]), ValueType::String);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call i64 @kith_attempt_write_string(ptr "
+                      << destination.operand << ", ptr " << text.operand << ")\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.frame") {
+                const std::string frame = newAlloca(
+                    "[" + std::to_string(expression.arguments[0]->integer) + " x i64]",
+                    "attempt.frame");
+                const std::string result = newValue();
+                body_ << "  " << result << " = ptrtoint ptr " << frame << " to i64\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.global") {
+                const auto slot = currentFunction_->slots.at(expression.arguments[0]->text);
+                const std::string result = newValue();
+                body_ << "  " << result << " = ptrtoint ptr " << slotPointer(slot) << " to i64\n";
+                return {result, ValueType::Integer};
+            }
+            if (name == "_kith.why") {
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_attempt_why()\n";
+                return {result, ValueType::String};
+            }
+            if (name == "_kith.together_alone") {
+                Value frame = castValue(emitExpression(*expression.arguments[1]), ValueType::Struct);
+                const std::string result = newValue();
+                body_ << "  " << result << " = call ptr @kith_together_alone(ptr "
+                      << functionSymbol(expression.arguments[0]->text) << ", ptr "
+                      << frame.operand << ")\n";
+                return {result, ValueType::Array};
             }
             if (name == "_kith.together") {
                 Value frame = castValue(emitExpression(*expression.arguments[1]), ValueType::Struct);

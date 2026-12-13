@@ -1,0 +1,216 @@
+struct Account {
+    name
+    money
+
+    func pay(to, amount) {
+        self.money -= amount
+        to.money += amount
+        if self.money < 0 {
+            fail("{self.name} cannot pay {amount}")
+        }
+    }
+}
+
+func add_visit(list, value) {
+    global visits
+    visits += 1
+    list.push(value)
+    history.push("visit {value}")
+}
+
+func pick(list, at) {
+    attempt {
+        return list[at]
+    } fail {
+        return -1
+    }
+    return -2
+}
+
+func check(value) {
+    if value % 7 == 0 {
+        fail("{value} is a multiple of seven")
+    }
+    return value * 2
+}
+
+func depth(n) {
+    if n == 0 {
+        fail("bottom")
+    }
+    marks.push(n)
+    attempt {
+        return depth(n - 1) + 1
+    } fail {
+        return 100
+    }
+    return 0
+}
+
+stock = [5, 2, 7]
+prices = [10, 20, 30]
+total = 0
+orders = [[0, 3], [1, 4], [2, 1], [0, 3]]
+for order in orders {
+    item = order[0]
+    count = order[1]
+    attempt {
+        stock[item] -= count
+        total += prices[item] * count
+        if stock[item] < 0 {
+            fail("not enough of item {item}")
+        }
+        output.line("sold {count} of {item}")
+    } fail {
+        output.line("skipped: {why}")
+    }
+}
+output.line("stock: {stock[0]} {stock[1]} {stock[2]} total {total}")
+
+visits = 0
+history = []
+items = [1, 2, 3]
+attempt {
+    add_visit(items, 4)
+    add_visit(items, 5)
+    lost = items[10]
+} fail {
+    output.line("caught: {why}")
+}
+output.line("after error: {items.length} {visits} {history.length}")
+add_visit(items, 6)
+output.line("after visit: {items.length} {visits} {history[0]}")
+
+anna = Account("anna", 100)
+ben = Account("ben", 5)
+attempt {
+    ben.pay(anna, 50)
+} fail {
+    output.line("pay: {why}")
+}
+attempt {
+    anna.pay(ben, 30)
+} fail {
+    output.line("never")
+}
+output.line("money: {anna.money} {ben.money}")
+
+output.line("pick: {pick(items, 1)} {pick(items, 9)}")
+
+sum = 0
+for i = 0 to 10 {
+    attempt {
+        sum += i
+        if i == 3 {
+            continue
+        }
+        if i == 7 {
+            break
+        }
+        if i % 2 == 0 {
+            fail("even")
+        }
+    } fail {
+        sum += 1000
+        sum -= 1000
+    }
+}
+output.line("loop: {sum}")
+
+outer = [0]
+attempt {
+    outer[0] = 1
+    attempt {
+        outer[0] = 2
+        output.line("hidden inner")
+    } fail {
+        output.line("never")
+    }
+    attempt {
+        outer[0] = 3
+        fail("inner")
+    } fail {
+        outer[0] += 10
+    }
+    output.error("hidden error")
+    fail("outer at {outer[0]}")
+} fail {
+    output.line("nested: {why} now {outer[0]}")
+}
+
+ages = {"ada": 36}
+attempt {
+    ages["bob"] = 42
+    ages["ada"] = 99
+    fail("map")
+} fail {
+    output.line("map: {ages.has("bob")} {ages["ada"]} {ages.length}")
+}
+
+text = "start"
+ratio = 1.5
+attempt {
+    text = "{text} more"
+    ratio = ratio * 4.0
+    fail("text")
+} fail {
+    output.line("text: {text} {ratio}")
+}
+
+big = []
+attempt {
+    for i = 0 to 50000 {
+        big.push(i)
+    }
+    big.insert(0, 7)
+    big.sort()
+    fail("big")
+} fail {
+    output.line("big rolled back: {big.length}")
+}
+attempt {
+    for i = 0 to 50000 {
+        big.push(i)
+    }
+} fail {
+    output.line("never")
+}
+output.line("big kept: {big.length} {big[49999]}")
+
+results = array(2000, 0)
+for i = 0 to results.length together {
+    attempt {
+        results[i] = check(i)
+    } fail {
+        results[i] = why.length
+    }
+}
+folded = 0
+for value in results {
+    folded += value
+}
+output.line("together: {folded}")
+
+grid = array(100, 0)
+attempt {
+    for i = 0 to 100 together {
+        grid[i] = i * 3
+    }
+    fail("grid")
+} fail {
+    output.line("grid: {grid[10]} {grid[99]}")
+}
+
+marks = []
+output.line("deep: {depth(5)} {marks.length}")
+
+memo = memory.allocate(16)
+memory.write(memo, 11)
+attempt {
+    memory.write(memo, 22)
+    memory.write8(memo + 8, 5)
+    fail("memory")
+} fail {
+    output.line("memory: {memory.read(memo)}")
+}
+memory.free(memo)

@@ -2,6 +2,7 @@
 #include "frontend/loader.hpp"
 #include "frontend/parser.hpp"
 #include "semantic/analyzer.hpp"
+#include "semantic/attempt.hpp"
 #include "semantic/constants.hpp"
 #include "semantic/free.hpp"
 #include "semantic/library.hpp"
@@ -649,6 +650,7 @@ int main(int argc, char** argv) {
             stub.modules["draw"] = true;
             kith::addWholeLibrary(stub);
             kith::lowerLinuxMemory(stub);
+            kith::addAttemptLibrary(stub);
             kith::Optimizer().optimize(stub);
             kith::LlvmEmitter emitter;
             const std::string runtimeText = emitter.emit(stub, kith::EmitMode::Runtime);
@@ -847,6 +849,12 @@ int main(int argc, char** argv) {
     kith::lowerLibraryCalls(program, libraryCode);
     kith::lowerLinuxMemory(program);
     kith::lowerMaps(program);
+    if (backend == "masm" && kith::usesAttempt(program)) {
+        std::cerr << "[KITH] error: attempt blocks need the native or llvm backend.\n"
+                  << "        Build with --backend native or --backend llvm.\n";
+        return 2;
+    }
+    kith::lowerAttempts(program);
     kith::Optimizer optimizer;
     optimizer.optimize(program);
 

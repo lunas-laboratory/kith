@@ -1052,3 +1052,10 @@ if x > 9 {
 word = "hello"
 word[0] = "H"
 output.line(word)
+
+=== K275
+total = 0
+attempt {
+    total += 1
+}
+output.line(total)

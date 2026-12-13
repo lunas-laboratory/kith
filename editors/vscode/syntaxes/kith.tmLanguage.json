@@ -52,6 +52,14 @@
           "match": "\\b(if|elif|else|while|repeat|match|break|continue|return)\\b"
         },
         {
+          "name": "keyword.control.kith",
+          "match": "\\b(attempt|fail)\\b(?=\\s*\\{)"
+        },
+        {
+          "name": "support.function.builtin.kith",
+          "match": "\\bfail\\b(?=\\s*\\()"
+        },
+        {
           "name": "keyword.other.kith",
           "match": "\\b(func|struct|enum|fixed|global|free)\\b"
         },

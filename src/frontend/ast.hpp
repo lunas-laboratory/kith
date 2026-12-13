@@ -82,6 +82,7 @@ struct Stmt {
     std::string name;
     bool isFixed = false;
     bool together = false;
+    bool attempt = false;
     ExprPtr target;
     ExprPtr expression;
     StmtPtr initializer;
@@ -100,6 +101,7 @@ inline StmtPtr cloneStmt(const Stmt& statement) {
     copy->name = statement.name;
     copy->isFixed = statement.isFixed;
     copy->together = statement.together;
+    copy->attempt = statement.attempt;
     if (statement.target) copy->target = cloneExpr(*statement.target);
     if (statement.expression) copy->expression = cloneExpr(*statement.expression);
     if (statement.initializer) copy->initializer = cloneStmt(*statement.initializer);

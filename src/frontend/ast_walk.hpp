@@ -64,7 +64,7 @@ inline bool isLibraryName(const std::string& name) {
     for (const char* prefix : {"_kith_list_", "_kith_sort_", "_kith_fmt_", "_kith_text_",
                                "_kith_builder_", "_kith_show"})
         if (name.rfind(prefix, 0) == 0) return true;
-    return name == "_kith_scale_ten";
+    return name == "_kith_scale_ten" || name == "_kith_scale_ten__attempt";
 }
 
 inline bool isPrecompiledName(const std::string& name) {

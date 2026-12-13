@@ -49,6 +49,7 @@ private:
     StmtPtr parseGlobal();
     StmtPtr parseFree();
     ExprPtr makeName(const std::string& name, SourcePos pos) const;
+    StmtPtr parseAttempt();
     ExprPtr makeInteger(std::int64_t value, SourcePos pos) const;
     ExprPtr makeBinary(std::string op, ExprPtr left, ExprPtr right, SourcePos pos) const;
     ExprPtr makeIndex(ExprPtr array, ExprPtr index, SourcePos pos) const;

@@ -55,6 +55,8 @@ private:
     std::string runtimeFunctions() const;
     std::string commandRuntime() const;
     std::string workerRuntime() const;
+    std::string attemptRuntime() const;
+    std::string withAttempts(std::string text, bool runtime) const;
     std::string posixWorkerRuntime() const;
     std::string posixRuntime() const;
     std::string mathRuntime() const;

@@ -1847,7 +1847,7 @@ bool returnsFirstList(const Expr& call) {
 }
 
 bool isFreshText(const std::string& name) {
-    return name == "_kith.fresh";
+    return name == "_kith.fresh" || name == "_kith.why";
 }
 
 ExprPtr buildFormatCall(Expr& format) {

@@ -308,8 +308,10 @@ entry:
 
 define internal void @kith_run_job() {
 entry:
-  %context = alloca [6 x i64], align 16
+  %context = alloca [8 x i64], align 16
   store ptr null, ptr %context, align 8
+  %attempt.slot = getelementptr inbounds i64, ptr %context, i64 6
+  store ptr null, ptr %attempt.slot, align 8
   %chunk.slot = getelementptr inbounds i64, ptr %context, i64 5
   %used.slot = getelementptr inbounds i64, ptr %context, i64 1
   %room.slot = getelementptr inbounds i64, ptr %context, i64 2

@@ -1,5 +1,6 @@
 #include "analyzer.hpp"
 #include "library.hpp"
+#include "../frontend/ast_walk.hpp"
 #include <algorithm>
 
 namespace kith {
@@ -87,6 +88,21 @@ bool Analyzer::lowerSpecialCall(Function& function, Expr& call) {
                            : indexOf(nameOf(*call.arguments[1]), nameOf(*call.arguments[2]), pos);
         }
         call = std::move(*result);
+        note(true);
+        return true;
+    }
+    if (call.text == "fail" && call.arguments.size() == 1 && !functionsByName_.count("fail")) {
+        const SourcePos pos = call.pos;
+        auto message = std::make_unique<Expr>();
+        message->kind = Expr::Kind::String;
+        message->type = ValueType::String;
+        message->pos = pos;
+        message->stringParts.push_back({placeName(pos) + ": error: ", nullptr, pos});
+        message->stringParts.push_back({"", std::move(call.arguments[0]), pos});
+        message->stringParts.push_back({"\n", nullptr, pos});
+        call.text = "_kith.fail";
+        call.arguments.clear();
+        call.arguments.push_back(std::move(message));
         note(true);
         return true;
     }
