@@ -61,37 +61,40 @@ std::string LlvmEmitter::withAttempts(std::string text, bool runtime) const {
     replaceAll(text, "call ptr @HeapReAlloc(", "call ptr @kith_heap_realloc(");
     replaceAll(text, "call i32 @HeapFree(", "call i32 @kith_heap_free(");
     if (!runtime) return text;
-    const auto hook = [&](const std::string& header, const std::string& check) {
-        const std::string head = header + "entry:\n";
-        if (text.find(head) == std::string::npos) return;
-        replaceAll(text, head, header + "entry:\n"
+    std::string wrappers;
+    const auto hook = [&](const std::string& name, const std::string& parameters,
+                          const std::string& arguments, const std::string& check) {
+        const std::string header = "define internal void @" + name + "(" + parameters + ") {\n";
+        if (text.find(header) == std::string::npos) return;
+        replaceAll(text, header, "define internal void @" + name + ".plain(" + parameters + ") {\n");
+        wrappers += header + "entry:\n"
             "  %attempt.live = load atomic i32, ptr @kith_attempt_live monotonic, align 4\n"
             "  %attempt.quiet = icmp eq i32 %attempt.live, 0\n"
             "  br i1 %attempt.quiet, label %attempt.pass, label %attempt.check\n"
             "attempt.check:\n" + check +
-            "attempt.pass:\n");
+            "attempt.pass:\n"
+            "  call void @" + name + ".plain(" + arguments + ")\n"
+            "  ret void\n"
+            "}\n\n";
     };
-    const std::string held =
-        "  %attempt.held = call i1 @kith_attempt_hold(i64 KIND, ptr %text, i64 %length)\n"
-        "  br i1 %attempt.held, label %attempt.done, label %attempt.pass\n"
-        "attempt.done:\n"
-        "  ret void\n";
-    const auto holding = [&](const std::string& kind) {
-        std::string check = held;
-        replaceAll(check, "KIND", kind);
-        return check;
+    const auto holding = [](const std::string& kind) {
+        return "  %attempt.held = call i1 @kith_attempt_hold(i64 " + kind +
+            ", ptr %text, i64 %length)\n"
+            "  br i1 %attempt.held, label %attempt.done, label %attempt.pass\n"
+            "attempt.done:\n"
+            "  ret void\n";
     };
-    hook("define internal void @kith_out_put(ptr %text, i64 %length) {\n", holding("0"));
-    hook("define internal void @kith_err_put(ptr %text, i64 %length) {\n", holding("1"));
-    hook("define internal void @kith_hold_output(ptr %context, i64 %kind, ptr %text, i64 %length) {\n",
-         holding("%kind"));
-    hook("define internal void @kith_fail(ptr %text) {\n",
+    hook("kith_out_put", "ptr %text, i64 %length", "ptr %text, i64 %length", holding("0"));
+    hook("kith_err_put", "ptr %text, i64 %length", "ptr %text, i64 %length", holding("1"));
+    hook("kith_hold_output", "ptr %context, i64 %kind, ptr %text, i64 %length",
+         "ptr %context, i64 %kind, ptr %text, i64 %length", holding("%kind"));
+    hook("kith_fail", "ptr %text", "ptr %text",
          "  call void @kith_attempt_fail(ptr %text)\n  br label %attempt.pass\n");
     replaceAll(text, "done:\n  %left = call i32 @TlsSetValue(i32 %worker, ptr null)\n",
                "done:\n  %attempt.state = load ptr, ptr %attempt.slot, align 8\n"
                "  call void @kith_attempt_drop(ptr %attempt.state)\n"
                "  %left = call i32 @TlsSetValue(i32 %worker, ptr null)\n");
-    return text + attemptRuntime();
+    return text + wrappers + attemptRuntime();
 }
 
 std::string LlvmEmitter::emit(const Program& program, EmitMode mode) {

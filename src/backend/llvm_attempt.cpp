@@ -115,7 +115,6 @@ const char* const kAttemptCore = R"LLVM(
 @kith_attempt_main = internal global [1042 x i64] zeroinitializer, align 16
 @kith_attempt_error_mark = internal constant [10 x i8] c": error: \00", align 1
 
-declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare i64 @kith_attempt_call(ptr, i64, ptr)
 declare void @kith_attempt_escape(ptr) noreturn
 
@@ -332,7 +331,7 @@ done:
 define internal void @kith_attempt_copy(ptr %destination, ptr %source, i64 %size) {
 entry:
   call void @kith_attempt_range(ptr %destination, i64 %size)
-  call void @llvm.memmove.p0.p0.i64(ptr %destination, ptr %source, i64 %size, i1 false)
+  call void @kith_memcpy(ptr %destination, ptr %source, i64 %size)
   ret void
 }
 
