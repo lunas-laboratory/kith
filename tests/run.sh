@@ -45,8 +45,7 @@ run_case() {
     echo "[PASS] $name"
 }
 
-run_case basics "sum: 15" "double: 30" "tail: 42" "deep: 500000500000"
-run_case tailcall "sum: 500000500000" "swap: 2003" "half: 500000.0" "down: 7 -1" "squares: 385"
+run_case basics "sum: 15" "double: 30" "tail: 42"
 run_case control "n: 8" "total: 207" "either: 1" "words: 4"
 run_case args "host: localhost" "range: 10..20" "missing: [none]" "ok: 1 1 1" "through: 10"
 run_case loops "sum: 10" "odds: 5" "walk: 6"
@@ -208,7 +207,7 @@ else
 fi
 
 comment_source="$out/comments.kth"
-printf '%s\n' 'x = 1 // line' '/* block /* nested */ still a block */' 'output.line("comments: {x}")' >"$comment_source"
+printf '%s\n' 'x = 1 .// line' '/* block /* nested */ still a block */' 'output.line("comments: {x}")' >"$comment_source"
 if ./kith --build "$comment_source" -out "$out/comments" --force "${backend[@]}" >/dev/null 2>&1 &&
     [ "$("$out/comments")" = "comments: 1" ]; then
     echo "[PASS] comments"

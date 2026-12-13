@@ -1137,7 +1137,6 @@ ExprPtr Parser::parseExpression(int minimumPrecedence) {
         const Token& token = peek();
         int level = precedence(token.kind);
         std::string op = token.text;
-        // Everyday words for comparisons: a less b, a more b, a at_most b, a at_least b.
         if (level == 0 && token.kind == TokenKind::Identifier) {
             if (token.text == "less") {
                 level = 3;

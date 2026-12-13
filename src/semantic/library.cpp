@@ -1955,9 +1955,6 @@ void lowerLibraryCalls(Program& program, LibraryCode code) {
                 (expression.text == "array.pop" && expression.arguments.size() == 2);
         });
     if (lists) appendAnalyzed(program, {kListRuntime}, code);
-    // Always emit bodies for args/net helpers: the prebuilt native runtime only
-    // keeps functions that something in the stub references, so new helpers
-    // would otherwise be declarations with no implementation.
     if (args) {
         appendAnalyzed(program, {kArgsRuntime}, LibraryCode::Bodies);
         appendAnalyzed(program, {kNumberRuntime}, LibraryCode::Bodies);

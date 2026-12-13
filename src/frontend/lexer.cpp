@@ -141,7 +141,6 @@ Token Lexer::number() {
     std::string clean = digits(isDecimalDigit);
     bool isFloat = false;
     if (peek() == '.' && isDecimalDigit(peek(1))) {
-        // 127.0.0.1 stays one host string; 1.5 stays a float.
         std::size_t look = current_ + 1;
         while (look < source_.size() && isDecimalDigit(source_[look])) ++look;
         if (look < source_.size() && source_[look] == '.' && look + 1 < source_.size() &&
@@ -295,7 +294,6 @@ std::vector<Token> Lexer::scan() {
         }
         if (c == '/' && peek(1) == '*') { skipBlockComment(); continue; }
         if (c == '#') {
-            // Like C++ #include, but the name comes right after #: #net, #process, #"./x.kth"
             const SourcePos directivePos{file_, baseLine_ + line_ - 1,
                 line_ == 1 ? baseColumn_ + column_ - 1 : column_};
             advance();

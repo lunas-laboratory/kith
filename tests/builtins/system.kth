@@ -1,3 +1,4 @@
+#net
 output.line("args: {sys.args_count()} [{sys.args(1)}] [{sys.args(2)}] [{sys.args(3)}] [{sys.args(-1)}]")
 output.write("name? ")
 name = input.line()
@@ -31,6 +32,14 @@ server = net.listen(18477)
 client = net.connect("127.0.0.1", 18477)
 peer = net.accept(server)
 output.line("{net.send(client, "ping")} {net.recv(peer)} {net.reply(peer, "pong") > 4} {string.ends_with(net.recv(client), "pong")} {net.close(client)}{net.close(server)}")
+probe = net.listen(18478)
+hosts = net.host(127.0.0.1)
+range = net.ports(18478, 18479)
+found = net.scan(hosts, range) {
+    output.line("scan: {port}")
+}
+output.line("scan: {found.len} {net.open("127.0.0.1", 18478)} {net.open("127.0.0.1", 1)} {sys.int(1, 7)} {sys.int(9, 7)}")
+net.close(probe)
 output.line("{sys.exec("{sys.args(2)}") != 0} {process.current_id() > 0} {os.run("exit 4")} [{os.output("echo out")}]")
 time.start(0_s)
 time.stop()
